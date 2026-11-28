@@ -54,7 +54,10 @@ const SESSION_IDLE_TIMEOUT_MS = 30 * 60 * 1000
 // ADMIN_PASSWORD/USER_PASSWORD env vars, base64-"obscured" only, get hashed
 // into app_users the first time this runs against an empty table).
 
-export async function login(username: string, password: string): Promise<{ token: string; role: Role } | null> {
+// Returns the full AuthedUser (not just the role) so a caller can both
+// answer the login request AND write an audit-log entry without a second
+// lookup — see index.ts's /api/login and SSO callback.
+export async function login(username: string, password: string): Promise<{ token: string; user: AuthedUser } | null> {
   const user = await db.getUserByUsername(username)
   if (!user) return null
   // An SSO-provisioned account's password_hash is a random, never-shared
@@ -65,17 +68,17 @@ export async function login(username: string, password: string): Promise<{ token
   if (!ok) return null
   const token = randomBytes(24).toString('hex')
   await db.createSession(token, user.id)
-  return { token, role: user.role as Role }
+  return { token, user: { id: user.id, username: user.username, role: user.role as Role, teamIds: user.teamIds } }
 }
 
 // Called once Azure AD has confirmed the user's identity (see sso.ts) —
 // finds or provisions their account and starts a normal session, same as a
 // password login from here on. No password is ever involved.
-export async function loginViaSso(email: string): Promise<{ token: string; role: Role } | null> {
+export async function loginViaSso(email: string): Promise<{ token: string; user: AuthedUser } | null> {
   const user = await db.upsertSsoUser(email)
   const token = randomBytes(24).toString('hex')
   await db.createSession(token, user.id)
-  return { token, role: user.role as Role }
+  return { token, user: { id: user.id, username: user.username, role: user.role as Role, teamIds: user.teamIds } }
 }
 
 export async function logout(token: string | undefined) {

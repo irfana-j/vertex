@@ -125,6 +125,26 @@ const ready = (async () => {
     // EXISTS pattern as sessions.user_id above, for anyone who already has
     // the table from before SSO existed.
     await client.query("ALTER TABLE app_users ADD COLUMN IF NOT EXISTS auth_provider TEXT NOT NULL DEFAULT 'local'")
+    // Who did what, when — login/logout, user management, and a curated set
+    // of structural changes to shared state (teams, groups, which team a
+    // template belongs to, cycle starts), plus ticket raise/follow-up. See
+    // auditDiff.ts for what's deliberately NOT audited here and why.
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS audit_log (
+        id TEXT PRIMARY KEY,
+        at BIGINT NOT NULL,
+        actor_id TEXT,
+        actor_username TEXT NOT NULL,
+        role TEXT NOT NULL,
+        action TEXT NOT NULL,
+        target_type TEXT NOT NULL,
+        target_id TEXT,
+        target_label TEXT,
+        team_ids JSONB NOT NULL DEFAULT '[]',
+        details TEXT
+      )
+    `)
+    await client.query('CREATE INDEX IF NOT EXISTS audit_log_at_idx ON audit_log (at DESC)')
     // Bootstrap: the very first deploy of real user accounts has nobody in
     // app_users yet — seed it once from the existing ADMIN_USERNAME/
     // ADMIN_PASSWORD and USER_USERNAME/USER_PASSWORD env vars (the old
@@ -345,11 +365,14 @@ export async function deleteUser(id: string): Promise<void> {
 }
 
 // Called on every successful SSO callback (see sso.ts) — finds the existing
-// account for this identity, or provisions one on first sign-in. A brand
-// new SSO account starts as team_reader with no team assigned (sees
-// nothing) rather than any real access: the whole point is "they log in via
-// SSO, then an admin deliberately assigns their real role/team in Settings"
-// — never an automatic grant.
+// account for this identity, or provisions one on first sign-in. A brand new
+// SSO account starts as a global `reader` (read-only across the whole app,
+// no team restriction) rather than any write access — the whole point is
+// "they log in via SSO, then an admin deliberately upgrades their role/team
+// in Settings afterward", never an automatic write grant. Once that account
+// exists, this function always returns the existing row as-is: whatever role
+// an admin has since assigned (reader, team_*, even admin) carries over
+// unchanged on every subsequent SSO login — it's never reset back to reader.
 export async function upsertSsoUser(username: string): Promise<AppUser> {
   await ready
   const existing = await getUserByUsername(username)
@@ -359,7 +382,80 @@ export async function upsertSsoUser(username: string): Promise<AppUser> {
   const createdAt = Date.now()
   await query(
     'INSERT INTO app_users (id, username, password_hash, role, team_ids, created_at, auth_provider) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (username) DO NOTHING',
-    [id, username, passwordHash, 'team_reader', JSON.stringify([]), createdAt, 'azure_ad']
+    [id, username, passwordHash, 'reader', JSON.stringify([]), createdAt, 'azure_ad']
   )
   return (await getUserByUsername(username))!
+}
+
+// ---- audit log ----
+
+export interface AuditLogEntry {
+  id: string
+  at: number
+  actorId: string | null
+  actorUsername: string
+  role: string
+  action: string
+  targetType: string
+  targetId: string | null
+  targetLabel: string | null
+  teamIds: string[]
+  details: string | null
+}
+
+// Fire-and-forget by every caller (see index.ts) — a failed audit write
+// should never take down the real action (a login, a ticket raise) it's
+// just trying to record, so this never throws; the caller's own .catch
+// just logs it server-side.
+export async function insertAuditLog(entry: Omit<AuditLogEntry, 'id' | 'at'>): Promise<void> {
+  await ready
+  await query(
+    `INSERT INTO audit_log (id, at, actor_id, actor_username, role, action, target_type, target_id, target_label, team_ids, details)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+    [
+      randomUUID(),
+      Date.now(),
+      entry.actorId,
+      entry.actorUsername,
+      entry.role,
+      entry.action,
+      entry.targetType,
+      entry.targetId,
+      entry.targetLabel,
+      JSON.stringify(entry.teamIds),
+      entry.details,
+    ]
+  )
+}
+
+type AuditLogRow = {
+  id: string
+  at: string
+  actor_id: string | null
+  actor_username: string
+  role: string
+  action: string
+  target_type: string
+  target_id: string | null
+  target_label: string | null
+  team_ids: unknown
+  details: string | null
+}
+
+export async function listAuditLog(limit: number): Promise<AuditLogEntry[]> {
+  await ready
+  const { rows } = await query<AuditLogRow>('SELECT * FROM audit_log ORDER BY at DESC LIMIT $1', [limit])
+  return rows.map((row) => ({
+    id: row.id,
+    at: Number(row.at),
+    actorId: row.actor_id,
+    actorUsername: row.actor_username,
+    role: row.role,
+    action: row.action,
+    targetType: row.target_type,
+    targetId: row.target_id,
+    targetLabel: row.target_label,
+    teamIds: Array.isArray(row.team_ids) ? (row.team_ids as string[]) : [],
+    details: row.details,
+  }))
 }

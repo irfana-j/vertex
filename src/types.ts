@@ -168,6 +168,24 @@ export interface AppUser {
   authProvider: 'local' | 'azure_ad'
 }
 
+// One row of the Activity Log — who did what, when. Returned already
+// scoped to the viewer (see server/src/rbac.ts's scopeAuditForUser): a
+// team-scoped account only ever gets entries tagged with its own team(s),
+// plus its own login/logout. See server/src/auditDiff.ts for exactly what
+// does and doesn't generate one of these.
+export interface AuditLogEntry {
+  id: string
+  at: number
+  actorUsername: string
+  role: string
+  action: string
+  targetType: string
+  targetId: string | null
+  targetLabel: string | null
+  teamIds: string[]
+  details: string | null
+}
+
 export interface Team {
   id: string
   name: string

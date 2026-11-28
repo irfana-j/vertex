@@ -10,6 +10,7 @@ import LoginScreen from './components/LoginScreen'
 import BrandMark from './components/BrandMark'
 import IdleTimeoutWarning from './components/IdleTimeoutWarning'
 import SettingsPage from './pages/SettingsPage'
+import ActivityLogPage from './pages/ActivityLogPage'
 import { useStore, onHydrationError } from './store/useStore'
 import { useAuthStore } from './store/useAuthStore'
 import { roleLabel } from './lib/permissions'
@@ -181,6 +182,9 @@ export default function App() {
           <NavLink to="/dashboard" className={({ isActive }) => (isActive ? 'active' : '')}>
             <span className="dot" /> Regression Dashboard
           </NavLink>
+          <NavLink to="/activity" className={({ isActive }) => (isActive ? 'active' : '')}>
+            <span className="dot" /> Activity Log
+          </NavLink>
           {role === 'admin' && (
             <NavLink to="/settings" className={({ isActive }) => (isActive ? 'active' : '')}>
               <span className="dot" /> Settings
@@ -213,6 +217,7 @@ export default function App() {
         <Route path="/templates" element={<TemplatesListPage />} />
         <Route path="/templates/:id" element={<TemplateBuilderPage />} />
         <Route path="/dashboard" element={<DashboardPage />} />
+        <Route path="/activity" element={<ActivityLogPage />} />
         {role === 'admin' && <Route path="/settings" element={<SettingsPage />} />}
         <Route path="*" element={<Navigate to="/templates" replace />} />
       </Routes>

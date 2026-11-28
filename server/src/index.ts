@@ -4,7 +4,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { serialize, parse } from 'cookie'
 import bcrypt from 'bcryptjs'
-import { getState, setState, listUsers, createUser, updateUser, deleteUser, type AppState } from './db.js'
+import { getState, setState, listUsers, createUser, updateUser, deleteUser, getUserById, insertAuditLog, listAuditLog, type AppState } from './db.js'
 import {
   clearSessionCookie,
   getSessionFromRequest,
@@ -17,14 +17,23 @@ import {
   requireAuth,
   requireWriteAccess,
   setSessionCookie,
+  type AuthedUser,
   type Role,
 } from './auth.js'
-import { scopeStateForUser, mergeAuthorizedWrite } from './rbac.js'
+import { scopeStateForUser, mergeAuthorizedWrite, scopeAuditForUser } from './rbac.js'
+import { diffStateForAudit } from './auditDiff.js'
 import { isSsoConfigured, buildAuthorizationRedirect, buildCurrentUrl, completeLogin, type SsoFlowState } from './sso.js'
 import { proxySymphonyAuth, proxySymphonyDnd } from './symphonyProxy.js'
 import { deleteIntegration, forwardCreateWorkItem, forwardGetWorkItem, forwardPostComment, forwardUploadAttachment, listIntegrations, upsertIntegration, testConnection } from './azureDevOps.js'
 
 const VALID_ROLES: Role[] = ['admin', 'reader', 'team_admin', 'team_editor', 'team_reader']
+
+// Fire-and-forget everywhere it's called — a failed audit write should
+// never surface as a failure of the real action (a login, a save) it's
+// just trying to record.
+function logAudit(entry: Parameters<typeof insertAuditLog>[0]): void {
+  insertAuditLog(entry).catch((err) => console.error('Failed to write audit log entry:', err))
+}
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const app = express()
@@ -41,9 +50,13 @@ app.post('/api/login', async (req, res, next) => {
     const username = String(req.body?.username ?? '')
     const password = String(req.body?.password ?? '')
     const result = await login(username, password)
-    if (!result) return res.status(401).json({ error: 'Incorrect username or password' })
+    if (!result) {
+      logAudit({ actorId: null, actorUsername: username, role: '', action: 'login_failed', targetType: 'session', targetId: null, targetLabel: null, teamIds: [], details: null })
+      return res.status(401).json({ error: 'Incorrect username or password' })
+    }
     setSessionCookie(res, result.token)
-    res.json({ role: result.role })
+    logAudit({ actorId: result.user.id, actorUsername: result.user.username, role: result.user.role, action: 'login', targetType: 'session', targetId: null, targetLabel: null, teamIds: result.user.teamIds, details: null })
+    res.json({ role: result.user.role })
   } catch (err) {
     next(err)
   }
@@ -52,8 +65,12 @@ app.post('/api/login', async (req, res, next) => {
 
 app.post('/api/logout', async (req, res, next) => {
   try {
+    const user = await getSessionFromRequest(req)
     await logout(getSessionToken(req))
     clearSessionCookie(res)
+    if (user) {
+      logAudit({ actorId: user.id, actorUsername: user.username, role: user.role, action: 'logout', targetType: 'session', targetId: null, targetLabel: null, teamIds: user.teamIds, details: null })
+    }
     res.json({ ok: true })
   } catch (err) {
     next(err)
@@ -105,6 +122,7 @@ app.get('/api/auth/sso/callback', async (req, res, next) => {
     const result = await loginViaSso(identity.email)
     if (!result) return res.status(401).send('Sign-in failed.')
     setSessionCookie(res, result.token)
+    logAudit({ actorId: result.user.id, actorUsername: result.user.username, role: result.user.role, action: 'sso_login', targetType: 'session', targetId: null, targetLabel: null, teamIds: result.user.teamIds, details: null })
     res.redirect('/')
   } catch (err) {
     next(err)
@@ -125,16 +143,37 @@ app.get('/api/state', requireAuth, async (req, res) => {
 
 app.put('/api/state', requireWriteAccess, async (req, res) => {
   const user = req.user!
-  if (user.role === 'admin') {
-    await setState(req.body as AppState)
-    return res.json({ ok: true })
-  }
-  // team_admin / team_editor only, by construction of requireWriteAccess
-  // (readers never pass it) — merge their write into the real full state.
+  // Always read the current state first (even for admin, who used to skip
+  // straight to writing) — the audit diff below needs a "before" to compare
+  // against regardless of which branch actually applies the write.
   const current = await getState()
-  await setState(mergeAuthorizedWrite(current, req.body as AppState, user))
+  // team_admin / team_editor only reach the merge branch, by construction of
+  // requireWriteAccess (readers never pass it) — merge their write into the
+  // real full state rather than trusting it as a wholesale replacement.
+  const next = user.role === 'admin' ? (req.body as AppState) : mergeAuthorizedWrite(current, req.body as AppState, user)
+  await setState(next)
+  recordStateAudit(current, next, user)
   res.json({ ok: true })
 })
+
+// See auditDiff.ts for exactly what counts as audit-worthy here (teams,
+// groups, template team assignment, cycle starts) and what's deliberately
+// left out (run results, lastSyncedAt, ticket fields — too frequent/noisy).
+function recordStateAudit(current: AppState, next: AppState, user: AuthedUser): void {
+  for (const event of diffStateForAudit(current, next)) {
+    logAudit({
+      actorId: user.id,
+      actorUsername: user.username,
+      role: user.role,
+      action: event.action,
+      targetType: event.targetType,
+      targetId: event.targetId,
+      targetLabel: event.targetLabel,
+      teamIds: event.teamIds,
+      details: event.details,
+    })
+  }
+}
 
 // Both roles can read through to Symphony — these endpoints only ever GET
 // data from Symphony on this app's behalf, so there's nothing to restrict
@@ -205,6 +244,17 @@ app.post('/api/users', requireAdmin, async (req, res) => {
   try {
     const passwordHash = await bcrypt.hash(password, 10)
     const user = await createUser({ username, passwordHash, role, teamIds: isTeamScopedRole(role) ? teamIds : [] })
+    logAudit({
+      actorId: req.user!.id,
+      actorUsername: req.user!.username,
+      role: req.user!.role,
+      action: 'user_create',
+      targetType: 'user',
+      targetId: user.id,
+      targetLabel: user.username,
+      teamIds: [],
+      details: `Role: ${role}`,
+    })
     res.json({ user })
   } catch (err) {
     const message = String(err)
@@ -229,16 +279,58 @@ app.put('/api/users/:id', requireAdmin, async (req, res) => {
   if (req.body?.teamIds !== undefined) {
     patch.teamIds = Array.isArray(req.body.teamIds) ? req.body.teamIds.filter((id: unknown) => typeof id === 'string') : []
   }
+  let passwordChanged = false
   if (typeof req.body?.password === 'string' && req.body.password.length > 0) {
     patch.passwordHash = await bcrypt.hash(req.body.password, 10)
+    passwordChanged = true
   }
+  const target = await getUserById(req.params.id)
   await updateUser(req.params.id, patch)
+  const details = [
+    patch.role !== undefined ? `role → ${patch.role}` : null,
+    patch.teamIds !== undefined ? `teams → ${patch.teamIds.length ? patch.teamIds.join(', ') : 'none'}` : null,
+    passwordChanged ? 'password reset' : null,
+  ]
+    .filter(Boolean)
+    .join('; ')
+  logAudit({
+    actorId: req.user!.id,
+    actorUsername: req.user!.username,
+    role: req.user!.role,
+    action: 'user_update',
+    targetType: 'user',
+    targetId: req.params.id,
+    targetLabel: target?.username ?? req.params.id,
+    teamIds: [],
+    details: details || null,
+  })
   res.json({ ok: true })
 })
 app.delete('/api/users/:id', requireAdmin, async (req, res) => {
   if (req.user!.id === req.params.id) return res.status(400).json({ error: "You can't delete your own account." })
+  const target = await getUserById(req.params.id)
   await deleteUser(req.params.id)
+  logAudit({
+    actorId: req.user!.id,
+    actorUsername: req.user!.username,
+    role: req.user!.role,
+    action: 'user_delete',
+    targetType: 'user',
+    targetId: req.params.id,
+    targetLabel: target?.username ?? req.params.id,
+    teamIds: [],
+    details: null,
+  })
   res.json({ ok: true })
+})
+
+// Everyone logged in can see SOME activity — scoped down to their own
+// team(s) (plus their own login/logout) for a team-scoped account, same
+// full-visibility-for-admin/reader pattern as GET /api/state.
+app.get('/api/audit-log', requireAuth, async (req, res) => {
+  const limit = Math.min(1000, Math.max(1, Number(req.query.limit) || 300))
+  const entries = await listAuditLog(limit)
+  res.json({ entries: scopeAuditForUser(entries, req.user!) })
 })
 
 app.use(express.static(CLIENT_DIST))

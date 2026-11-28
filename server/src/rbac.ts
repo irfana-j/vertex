@@ -1,5 +1,5 @@
 import type { AuthedUser } from './auth.js'
-import type { AppState } from './db.js'
+import type { AppState, AuditLogEntry } from './db.js'
 
 // The server only knows these three fields' shapes loosely (the real
 // Template/Team/RegressionGroup types live client-side) — just enough to
@@ -91,4 +91,15 @@ export function mergeAuthorizedWrite(current: AppState, incoming: AppState, user
     .map((tm) => (allowed.has(tm.id) && incomingTeamsById.has(tm.id) ? incomingTeamsById.get(tm.id)! : tm))
 
   return { ...current, templates, teams }
+}
+
+// What GET /api/audit-log hands back — global roles (admin, reader) see the
+// full trail, same full-visibility treatment as scopeStateForUser above. A
+// team-scoped account only sees entries tagged with one of its own team(s)
+// (see auditDiff.ts's teamIds on each event), plus its own login/logout
+// history even though those carry no team at all.
+export function scopeAuditForUser(entries: AuditLogEntry[], user: AuthedUser): AuditLogEntry[] {
+  if (user.role === 'admin' || user.role === 'reader') return entries
+  const allowed = new Set(user.teamIds)
+  return entries.filter((e) => e.actorId === user.id || e.teamIds.some((id) => allowed.has(id)))
 }

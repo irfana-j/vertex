@@ -5,8 +5,9 @@ import * as client from 'openid-client'
 // AUTHENTICATION (proving who someone is); authorization (which RBAC role
 // they get) is a separate, deliberate step an admin takes afterward in
 // Settings — see db.ts's upsertSsoUser, which provisions a brand new SSO
-// account as team_reader with no team assigned (no real access) rather than
-// granting anything automatically.
+// account as a global `reader` (read-only, no team restriction) rather than
+// granting write access automatically, then leaves whatever role an admin
+// later assigns untouched on every subsequent SSO login.
 
 function tenantId(): string {
   return process.env.AZURE_AD_TENANT_ID || ''

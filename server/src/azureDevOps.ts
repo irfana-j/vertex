@@ -1,5 +1,12 @@
 import type { Request, Response } from 'express'
-import { getAzureDevOpsIntegrations, setAzureDevOpsIntegrations, type AzureDevOpsIntegration } from './db.js'
+import { getAzureDevOpsIntegrations, insertAuditLog, setAzureDevOpsIntegrations, type AzureDevOpsIntegration } from './db.js'
+
+// Best-effort, same reasoning as every other insertAuditLog call in this
+// app — a failed audit write should never surface as a failure of the real
+// action it's recording.
+function logAudit(entry: Parameters<typeof insertAuditLog>[0]): void {
+  insertAuditLog(entry).catch((err) => console.error('Failed to write audit log entry:', err))
+}
 
 // Mirrors the reference logic: Basic auth with an empty username and the
 // PAT as the password is the standard header Azure DevOps expects.
@@ -208,6 +215,24 @@ export async function forwardCreateWorkItem(req: Request, res: Response): Promis
       if (upstream.ok) {
         const data = (await upstream.json()) as { id: number; fields?: { 'System.State'?: string } }
         const state = data.fields?.['System.State'] || 'New'
+        // No templateId reaches this route (see rbac.ts's note on
+        // mergeAuthorizedWrite) so this can't be tagged to a team the way
+        // the state-diff audit events are — it's logged with global
+        // visibility only (teamIds: []), not scoped into a team-scoped
+        // account's own activity view.
+        if (req.user) {
+          logAudit({
+            actorId: req.user.id,
+            actorUsername: req.user.username,
+            role: req.user.role,
+            action: 'ticket_raise',
+            targetType: 'ticket',
+            targetId: String(data.id),
+            targetLabel: title,
+            teamIds: [],
+            details: `${config.organization}/${config.project}`,
+          })
+        }
         res.json({
           ticketId: String(data.id),
           state,
@@ -287,6 +312,19 @@ export async function forwardPostComment(req: Request, res: Response): Promise<v
     if (!upstream.ok) {
       res.status(upstream.status).json({ error: `Azure DevOps post comment failed: ${upstream.status}` })
       return
+    }
+    if (req.user) {
+      logAudit({
+        actorId: req.user.id,
+        actorUsername: req.user.username,
+        role: req.user.role,
+        action: 'ticket_comment',
+        targetType: 'ticket',
+        targetId: id,
+        targetLabel: `#${id}`,
+        teamIds: [],
+        details: text.slice(0, 200),
+      })
     }
     res.json({ ok: true, postedAt: Date.now(), url: workItemUrl(config.organization, id) })
   } catch (err) {

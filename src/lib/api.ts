@@ -1,4 +1,4 @@
-import type { AppUser, Role } from '../types'
+import type { AppUser, AuditLogEntry, Role } from '../types'
 
 // Talks to this app's own backend (server/) — session login/logout, and the
 // single shared state blob the Zustand store persists to instead of
@@ -70,4 +70,13 @@ export async function updateUser(id: string, patch: { role?: Role; teamIds?: str
 
 export async function deleteUser(id: string): Promise<void> {
   await fetch(`/api/users/${encodeURIComponent(id)}`, { method: 'DELETE', credentials: 'include' }).then(asJson)
+}
+
+// Who did what, when — already scoped to the caller server-side (a
+// team-scoped account only gets entries tagged with its own team(s), plus
+// its own login/logout). See types.ts's AuditLogEntry.
+export async function fetchAuditLog(limit = 300): Promise<AuditLogEntry[]> {
+  const res = await fetch(`/api/audit-log?limit=${limit}`, { credentials: 'include' })
+  const data = (await asJson(res)) as { entries: AuditLogEntry[] }
+  return data.entries
 }
