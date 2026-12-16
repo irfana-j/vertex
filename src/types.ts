@@ -184,6 +184,10 @@ export interface AuditLogEntry {
   targetLabel: string | null
   teamIds: string[]
   details: string | null
+  // Which Symphony environment (QA-V1/QA-V2) this entry's change happened
+  // in — null for entries that aren't environment-specific (sign-in,
+  // user management).
+  env: 'v1' | 'v2' | null
 }
 
 export interface Team {

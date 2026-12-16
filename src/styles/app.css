@@ -49,6 +49,29 @@
   color: var(--text-muted);
 }
 
+.env-switch {
+  display: flex;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-2);
+}
+.env-switch button {
+  flex: 1;
+  border: none;
+  background: transparent;
+  padding: 7px 10px;
+  border-radius: 9px;
+  font: 700 12px 'Inter', sans-serif;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.env-switch button.active {
+  background: var(--primary-soft);
+  color: var(--primary-dark);
+}
+
 .nav {
   display: flex;
   flex-direction: column;

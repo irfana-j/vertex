@@ -4,6 +4,7 @@ import { uid } from '../lib/id'
 import { createNode, createEdge } from '../lib/nodeFactory'
 import { autoLayout } from '../lib/layout'
 import { getSymphonyTemplate, listJobsForTemplate, getJobDetail } from '../lib/symphonyConnector'
+import { envHeader } from '../lib/env'
 import { resolveCycleForTimestamp } from '../lib/selectors'
 import { createAzureDevOpsWorkItem, getTicketStatus, postFollowUpComment, ticketUrl, uploadAzureDevOpsAttachment } from '../lib/devopsConnector'
 import { buildFailureReportPdf } from '../lib/ticketReport'
@@ -91,7 +92,7 @@ const backendStorage: StateStorage = {
     // manually retry past. Only exhausting every attempt is a real failure.
     let lastStatus = 0
     for (let attempt = 0; attempt <= STATE_LOAD_RETRY_DELAYS_MS.length; attempt++) {
-      const res = await fetch('/api/state', { credentials: 'include' })
+      const res = await fetch('/api/state', { credentials: 'include', headers: envHeader() })
       if (res.ok) {
         const data = await res.json()
         return JSON.stringify({ state: data, version: STORE_VERSION })
@@ -117,7 +118,7 @@ const backendStorage: StateStorage = {
     try {
       await fetch('/api/state', {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...envHeader() },
         credentials: 'include',
         // Every set() in this store fires this PUT in the background —
         // nothing awaits it — so a tab refresh right after making a change

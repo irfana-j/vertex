@@ -1,4 +1,5 @@
 import type { FlowEdge, FlowNode, SymphonyConnectionStatus, SymphonyJobDetail, SymphonyJobSummary, SymphonyTemplateDetail, SymphonyTemplateSummary } from '../types'
+import { envHeader } from './env'
 
 // Stands in for Symphony's REST API. Every function here is what a real
 // integration would call — swap the bodies for real fetch() calls when
@@ -90,13 +91,21 @@ function invalidateSymphonyToken() {
   cachedTokenAt = 0
 }
 
+// Called when the user switches the QA-V1/QA-V2 toggle (see src/lib/env.ts)
+// — the cached token belongs to whichever environment's credentials it was
+// exchanged with, so it must never survive a switch and get sent to the
+// other environment's Symphony connection.
+export function resetSymphonyConnection(): void {
+  invalidateSymphonyToken()
+}
+
 async function getSymphonyBearerToken(): Promise<string | null> {
   if (SYMPHONY_API_TOKEN) return SYMPHONY_API_TOKEN
   if (!SYMPHONY_TOKEN_URL) return null
   if (isCachedTokenFresh()) return cachedToken
   // No credentials in the body — the server fills those in from its own
   // env vars (see server/src/symphonyProxy.ts) regardless of what's sent.
-  const res = await fetch(SYMPHONY_TOKEN_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' } })
+  const res = await fetch(SYMPHONY_TOKEN_URL, { method: 'POST', headers: { 'Content-Type': 'application/json', ...envHeader() } })
   if (!res.ok) throw new Error(`Symphony token exchange failed: ${res.status}`)
   const data: RawApiResponse = await res.json()
   // Adjust this once the real response shape is confirmed — common shapes
@@ -130,7 +139,7 @@ async function symphonyGet(path: string, query?: Record<string, QueryValue>): Pr
   }
   const doFetch = async (): Promise<Response> => {
     const token = await getSymphonyBearerToken()
-    const headers: Record<string, string> = { Accept: 'application/json' }
+    const headers: Record<string, string> = { Accept: 'application/json', ...envHeader() }
     if (token) headers.Authorization = token
     return fetch(url, { headers })
   }

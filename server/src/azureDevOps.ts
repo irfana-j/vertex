@@ -231,6 +231,7 @@ export async function forwardCreateWorkItem(req: Request, res: Response): Promis
             targetLabel: title,
             teamIds: [],
             details: `${config.organization}/${config.project}`,
+            env: null,
           })
         }
         res.json({
@@ -324,6 +325,7 @@ export async function forwardPostComment(req: Request, res: Response): Promise<v
         targetLabel: `#${id}`,
         teamIds: [],
         details: text.slice(0, 200),
+        env: null,
       })
     }
     res.json({ ok: true, postedAt: Date.now(), url: workItemUrl(config.organization, id) })

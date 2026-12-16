@@ -4,7 +4,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { serialize, parse } from 'cookie'
 import bcrypt from 'bcryptjs'
-import { getState, setState, listUsers, createUser, updateUser, deleteUser, getUserById, insertAuditLog, listAuditLog, type AppState } from './db.js'
+import { getState, setState, listUsers, createUser, updateUser, deleteUser, getUserById, insertAuditLog, listAuditLog, type AppState, type VertexEnv } from './db.js'
 import {
   clearSessionCookie,
   getSessionFromRequest,
@@ -35,6 +35,15 @@ function logAudit(entry: Parameters<typeof insertAuditLog>[0]): void {
   insertAuditLog(entry).catch((err) => console.error('Failed to write audit log entry:', err))
 }
 
+// Which tracked Symphony environment (V1/V2) a request's /api/state or
+// Symphony-proxy call is for — carried as a header (see symphonyProxy.ts),
+// never a query param, and defaulted to 'v1' so an existing single-
+// environment deployment's requests (which never send this header) keep
+// working exactly as before.
+function envFromRequest(req: Request): VertexEnv {
+  return req.headers['x-vertex-env'] === 'v2' ? 'v2' : 'v1'
+}
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const app = express()
 
@@ -51,11 +60,11 @@ app.post('/api/login', async (req, res, next) => {
     const password = String(req.body?.password ?? '')
     const result = await login(username, password)
     if (!result) {
-      logAudit({ actorId: null, actorUsername: username, role: '', action: 'login_failed', targetType: 'session', targetId: null, targetLabel: null, teamIds: [], details: null })
+      logAudit({ actorId: null, actorUsername: username, role: '', action: 'login_failed', targetType: 'session', targetId: null, targetLabel: null, teamIds: [], details: null, env: null })
       return res.status(401).json({ error: 'Incorrect username or password' })
     }
     setSessionCookie(res, result.token)
-    logAudit({ actorId: result.user.id, actorUsername: result.user.username, role: result.user.role, action: 'login', targetType: 'session', targetId: null, targetLabel: null, teamIds: result.user.teamIds, details: null })
+    logAudit({ actorId: result.user.id, actorUsername: result.user.username, role: result.user.role, action: 'login', targetType: 'session', targetId: null, targetLabel: null, teamIds: result.user.teamIds, details: null, env: null })
     res.json({ role: result.user.role })
   } catch (err) {
     next(err)
@@ -69,7 +78,7 @@ app.post('/api/logout', async (req, res, next) => {
     await logout(getSessionToken(req))
     clearSessionCookie(res)
     if (user) {
-      logAudit({ actorId: user.id, actorUsername: user.username, role: user.role, action: 'logout', targetType: 'session', targetId: null, targetLabel: null, teamIds: user.teamIds, details: null })
+      logAudit({ actorId: user.id, actorUsername: user.username, role: user.role, action: 'logout', targetType: 'session', targetId: null, targetLabel: null, teamIds: user.teamIds, details: null, env: null })
     }
     res.json({ ok: true })
   } catch (err) {
@@ -122,7 +131,7 @@ app.get('/api/auth/sso/callback', async (req, res, next) => {
     const result = await loginViaSso(identity.email)
     if (!result) return res.status(401).send('Sign-in failed.')
     setSessionCookie(res, result.token)
-    logAudit({ actorId: result.user.id, actorUsername: result.user.username, role: result.user.role, action: 'sso_login', targetType: 'session', targetId: null, targetLabel: null, teamIds: result.user.teamIds, details: null })
+    logAudit({ actorId: result.user.id, actorUsername: result.user.username, role: result.user.role, action: 'sso_login', targetType: 'session', targetId: null, targetLabel: null, teamIds: result.user.teamIds, details: null, env: null })
     res.redirect('/')
   } catch (err) {
     next(err)
@@ -137,29 +146,30 @@ app.get('/api/auth/sso/callback', async (req, res, next) => {
 // real full state instead of trusted as a wholesale replacement — see
 // mergeAuthorizedWrite. reader and team_reader can't PUT at all.
 app.get('/api/state', requireAuth, async (req, res) => {
-  const full = await getState()
+  const full = await getState(envFromRequest(req))
   res.json(scopeStateForUser(full, req.user!))
 })
 
 app.put('/api/state', requireWriteAccess, async (req, res) => {
   const user = req.user!
+  const env = envFromRequest(req)
   // Always read the current state first (even for admin, who used to skip
   // straight to writing) — the audit diff below needs a "before" to compare
   // against regardless of which branch actually applies the write.
-  const current = await getState()
+  const current = await getState(env)
   // team_admin / team_editor only reach the merge branch, by construction of
   // requireWriteAccess (readers never pass it) — merge their write into the
   // real full state rather than trusting it as a wholesale replacement.
   const next = user.role === 'admin' ? (req.body as AppState) : mergeAuthorizedWrite(current, req.body as AppState, user)
-  await setState(next)
-  recordStateAudit(current, next, user)
+  await setState(env, next)
+  recordStateAudit(current, next, user, env)
   res.json({ ok: true })
 })
 
 // See auditDiff.ts for exactly what counts as audit-worthy here (teams,
 // groups, template team assignment, cycle starts) and what's deliberately
 // left out (run results, lastSyncedAt, ticket fields — too frequent/noisy).
-function recordStateAudit(current: AppState, next: AppState, user: AuthedUser): void {
+function recordStateAudit(current: AppState, next: AppState, user: AuthedUser, env: VertexEnv): void {
   for (const event of diffStateForAudit(current, next)) {
     logAudit({
       actorId: user.id,
@@ -171,6 +181,7 @@ function recordStateAudit(current: AppState, next: AppState, user: AuthedUser): 
       targetLabel: event.targetLabel,
       teamIds: event.teamIds,
       details: event.details,
+      env,
     })
   }
 }
@@ -254,6 +265,7 @@ app.post('/api/users', requireAdmin, async (req, res) => {
       targetLabel: user.username,
       teamIds: [],
       details: `Role: ${role}`,
+      env: null,
     })
     res.json({ user })
   } catch (err) {
@@ -303,6 +315,7 @@ app.put('/api/users/:id', requireAdmin, async (req, res) => {
     targetLabel: target?.username ?? req.params.id,
     teamIds: [],
     details: details || null,
+    env: null,
   })
   res.json({ ok: true })
 })
@@ -320,6 +333,7 @@ app.delete('/api/users/:id', requireAdmin, async (req, res) => {
     targetLabel: target?.username ?? req.params.id,
     teamIds: [],
     details: null,
+    env: null,
   })
   res.json({ ok: true })
 })

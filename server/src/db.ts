@@ -73,6 +73,28 @@ const ready = (async () => {
         updated_at BIGINT NOT NULL
       )
     `)
+    // Added once a second environment (V2) needed to live in the same app
+    // as V1 — env keys this row instead of the old fixed id=1, so each
+    // tracked environment gets a fully separate templates/cycles/groups/
+    // teams blob. The DEFAULT 'v1' means an existing deployment's current
+    // (only) row becomes env='v1' automatically the moment this runs —
+    // its real data just becomes "V1", no separate migration step needed.
+    // Dropping the old id=1 primary key/check lets a second row (env='v2')
+    // exist at all; re-adding the primary key on env is guarded by a check
+    // against pg_constraint since Postgres has no "ADD CONSTRAINT IF NOT
+    // EXISTS" and this whole block re-runs on every server start.
+    await client.query("ALTER TABLE app_state ADD COLUMN IF NOT EXISTS env TEXT NOT NULL DEFAULT 'v1'")
+    await client.query('ALTER TABLE app_state DROP CONSTRAINT IF EXISTS app_state_pkey')
+    await client.query('ALTER TABLE app_state DROP CONSTRAINT IF EXISTS app_state_id_check')
+    await client.query('ALTER TABLE app_state ALTER COLUMN id DROP NOT NULL')
+    await client.query(`
+      DO $$
+      BEGIN
+        IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'app_state'::regclass AND contype = 'p') THEN
+          ALTER TABLE app_state ADD CONSTRAINT app_state_env_pkey PRIMARY KEY (env);
+        END IF;
+      END $$;
+    `)
     await client.query(`
       CREATE TABLE IF NOT EXISTS integration_settings (
         id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -145,6 +167,11 @@ const ready = (async () => {
       )
     `)
     await client.query('CREATE INDEX IF NOT EXISTS audit_log_at_idx ON audit_log (at DESC)')
+    // Only the events that come out of diffStateForAudit (teams, groups,
+    // template team assignment, cycle starts) are tagged with which
+    // environment they happened in — login/logout/user-management aren't
+    // environment-specific, so those entries keep env NULL.
+    await client.query('ALTER TABLE audit_log ADD COLUMN IF NOT EXISTS env TEXT')
     // Bootstrap: the very first deploy of real user accounts has nobody in
     // app_users yet — seed it once from the existing ADMIN_USERNAME/
     // ADMIN_PASSWORD and USER_USERNAME/USER_PASSWORD env vars (the old
@@ -183,11 +210,18 @@ const ready = (async () => {
   }
 })()
 
-export async function getState(): Promise<AppState> {
+// Which Symphony environment this app tracks regression data for — each
+// gets a fully independent app_state row (see the app_state migration
+// above). 'v1' is also what an existing pre-multi-env deployment's data
+// becomes, so it stays the default everywhere a caller doesn't specify one.
+export type VertexEnv = 'v1' | 'v2'
+export const VERTEX_ENVS: VertexEnv[] = ['v1', 'v2']
+
+export async function getState(env: VertexEnv): Promise<AppState> {
   await ready
-  const { rows } = await query<{ data: AppState }>('SELECT data FROM app_state WHERE id = 1')
+  const { rows } = await query<{ data: AppState }>('SELECT data FROM app_state WHERE env = $1', [env])
   if (!rows[0]) {
-    await setState(DEFAULT_STATE)
+    await setState(env, DEFAULT_STATE)
     return DEFAULT_STATE
   }
   // node-postgres parses a jsonb column back into a JS value already —
@@ -195,12 +229,12 @@ export async function getState(): Promise<AppState> {
   return rows[0].data
 }
 
-export async function setState(data: AppState): Promise<void> {
+export async function setState(env: VertexEnv, data: AppState): Promise<void> {
   await ready
   await query(
-    `INSERT INTO app_state (id, data, updated_at) VALUES (1, $1, $2)
-     ON CONFLICT (id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`,
-    [JSON.stringify(data), Date.now()]
+    `INSERT INTO app_state (env, data, updated_at) VALUES ($1, $2, $3)
+     ON CONFLICT (env) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`,
+    [env, JSON.stringify(data), Date.now()]
   )
 }
 
@@ -401,6 +435,10 @@ export interface AuditLogEntry {
   targetLabel: string | null
   teamIds: string[]
   details: string | null
+  // Which Symphony environment (see VertexEnv above) this entry's state
+  // change happened in — null for entries that aren't environment-specific
+  // (login, logout, user management).
+  env: VertexEnv | null
 }
 
 // Fire-and-forget by every caller (see index.ts) — a failed audit write
@@ -410,8 +448,8 @@ export interface AuditLogEntry {
 export async function insertAuditLog(entry: Omit<AuditLogEntry, 'id' | 'at'>): Promise<void> {
   await ready
   await query(
-    `INSERT INTO audit_log (id, at, actor_id, actor_username, role, action, target_type, target_id, target_label, team_ids, details)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+    `INSERT INTO audit_log (id, at, actor_id, actor_username, role, action, target_type, target_id, target_label, team_ids, details, env)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
     [
       randomUUID(),
       Date.now(),
@@ -424,6 +462,7 @@ export async function insertAuditLog(entry: Omit<AuditLogEntry, 'id' | 'at'>): P
       entry.targetLabel,
       JSON.stringify(entry.teamIds),
       entry.details,
+      entry.env,
     ]
   )
 }
@@ -440,6 +479,7 @@ type AuditLogRow = {
   target_label: string | null
   team_ids: unknown
   details: string | null
+  env: string | null
 }
 
 export async function listAuditLog(limit: number): Promise<AuditLogEntry[]> {
@@ -457,5 +497,6 @@ export async function listAuditLog(limit: number): Promise<AuditLogEntry[]> {
     targetLabel: row.target_label,
     teamIds: Array.isArray(row.team_ids) ? (row.team_ids as string[]) : [],
     details: row.details,
+    env: row.env === 'v1' || row.env === 'v2' ? row.env : null,
   }))
 }

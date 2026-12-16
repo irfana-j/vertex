@@ -4,6 +4,11 @@ import { formatDateTime } from '../lib/format'
 import { useAuthStore } from '../store/useAuthStore'
 import { isTeamScopedRole } from '../lib/permissions'
 import type { AuditLogEntry } from '../types'
+import { ENVIRONMENTS } from '../lib/env'
+
+function envLabel(env: AuditLogEntry['env']): string | null {
+  return ENVIRONMENTS.find((e) => e.id === env)?.label ?? null
+}
 
 // Human-readable label for each action auditDiff.ts/index.ts can emit on
 // the server — see server/src/auditDiff.ts for exactly what's audited and
@@ -133,6 +138,7 @@ export default function ActivityLogPage() {
                   <th>Who</th>
                   <th>Action</th>
                   <th>Target</th>
+                  <th>Environment</th>
                   <th>Details</th>
                 </tr>
               </thead>
@@ -143,6 +149,7 @@ export default function ActivityLogPage() {
                     <td style={{ fontWeight: 600 }}>{e.actorUsername}</td>
                     <td>{actionLabel(e.action)}</td>
                     <td>{e.targetLabel ?? <span style={{ color: 'var(--text-faint)' }}>—</span>}</td>
+                    <td style={{ color: 'var(--text-muted)' }}>{envLabel(e.env) ?? <span style={{ color: 'var(--text-faint)' }}>—</span>}</td>
                     <td style={{ color: 'var(--text-muted)', fontSize: 12.5 }}>{e.details ?? ''}</td>
                   </tr>
                 ))}
