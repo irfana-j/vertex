@@ -1,29 +1,70 @@
 :root {
-  --bg: #f5f6fb;
+  --bg: #f6f5fb;
   --surface: #ffffff;
-  --surface-2: #fafafd;
-  --border: #e3e5f0;
-  --border-strong: #cdd0e3;
-  --text: #191b32;
-  --text-muted: #666a85;
-  --text-faint: #8d90a8;
-  --primary: #6558e4;
-  --primary-dark: #4e42c9;
-  --primary-soft: #eeebfc;
+  --surface-2: #faf8fd;
+  --border: #e4e1f0;
+  --border-strong: #cfc9e3;
+  --text: #1c1730;
+  --text-muted: #635d7d;
+  --text-faint: #8d87a3;
+  --primary: #6a2eb8;
+  --primary-dark: #551f99;
+  --primary-soft: #efe6fb;
   --success: #1fae6d;
   --success-soft: #e4f7ee;
-  --warning: #d98a00;
-  --warning-soft: #fdf1dd;
+  --warning: #fa813e;
+  --warning-soft: #fdeadd;
   --critical: #dc3d3d;
   --critical-soft: #fce8e8;
   --info: #2f80ed;
   --info-soft: #e8f1fe;
+  /* Second categorical slot — reserved for QA-V2 tags/accents everywhere V1
+     uses --primary, so the two environments stay visually distinct without
+     ever colliding with status colors (success/warning/critical). Both
+     pairs validated via the dataviz skill's validate_palette.js. */
+  --v2-accent: #0d9488;
+  --v2-accent-soft: #e1f5f2;
   --aws: #c97a00;
   --azure: #0a6ed1;
   --gcp: #1e8e5a;
-  --shadow: 0 1px 2px rgba(25, 27, 50, 0.05), 0 8px 24px rgba(25, 27, 50, 0.06);
+  --shadow: 0 1px 2px rgba(25, 21, 50, 0.05), 0 8px 24px rgba(37, 22, 64, 0.07);
   --radius: 14px;
   color-scheme: light;
+}
+
+/* Dark mode — same variable names, same component CSS; only the values
+   change, so every page re-themes without touching page markup. Toggled by
+   NotificationBell's sibling in the shell's top bar (see lib/theme.ts)
+   setting data-theme on <html>. Re-validated as its own categorical pair
+   against this surface via validate_palette.js, not just the light pair
+   darkened. */
+[data-theme='dark'] {
+  --bg: #121018;
+  --surface: #1b1826;
+  --surface-2: #211d30;
+  --border: #332c47;
+  --border-strong: #443b5c;
+  --text: #f1eef9;
+  --text-muted: #b3abc9;
+  --text-faint: #847aa1;
+  --primary: #9d7bf0;
+  --primary-dark: #7c5bd6;
+  --primary-soft: #2c2347;
+  --success: #34c389;
+  --success-soft: #16302a;
+  --warning: #ff9a5c;
+  --warning-soft: #3a2615;
+  --critical: #ff6b6b;
+  --critical-soft: #3a1b1e;
+  --info: #5a9bf2;
+  --info-soft: #182840;
+  --v2-accent: #17a695;
+  --v2-accent-soft: #123330;
+  --aws: #e2a23e;
+  --azure: #5a9bf2;
+  --gcp: #4cb57e;
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 24px rgba(0, 0, 0, 0.35);
+  color-scheme: dark;
 }
 
 * {

@@ -1,21 +1,17 @@
 import { useEffect, useRef, useState } from 'react'
-import { NavLink, Navigate, Route, Routes } from 'react-router-dom'
+import { Navigate, Route, Routes } from 'react-router-dom'
 import TemplatesListPage from './pages/TemplatesListPage'
 import TemplateBuilderPage from './pages/TemplateBuilderPage'
 import DashboardPage from './pages/DashboardPage'
-import CycleControl from './components/CycleControl'
-import SymphonyStatus from './components/SymphonyStatus'
-import AutoSyncStatus from './components/AutoSyncStatus'
+import OverviewPage from './pages/OverviewPage'
+import TeamsGroupsPage from './pages/TeamsGroupsPage'
 import LoginScreen from './components/LoginScreen'
-import BrandMark from './components/BrandMark'
-import IdleTimeoutWarning from './components/IdleTimeoutWarning'
+import Shell from './components/Shell'
 import SettingsPage from './pages/SettingsPage'
 import ActivityLogPage from './pages/ActivityLogPage'
 import { useStore, onHydrationError } from './store/useStore'
 import { useAuthStore } from './store/useAuthStore'
-import { roleLabel } from './lib/permissions'
-import { ENVIRONMENTS, useEnvStore } from './lib/env'
-import { resetSymphonyConnection } from './lib/symphonyConnector'
+import { useEnvStore } from './lib/env'
 
 const AUTO_SYNC_INTERVAL_MS = 10 * 60 * 1000
 // Matches the 15-minute poll the reference Azure DevOps sync logic uses —
@@ -38,12 +34,9 @@ function FullScreenMessage({ text }: { text: string }) {
 export default function App() {
   const authStatus = useAuthStore((s) => s.status)
   const role = useAuthStore((s) => s.role)
-  const username = useAuthStore((s) => s.username)
   const checkSession = useAuthStore((s) => s.checkSession)
   const sessionCheckFailed = useAuthStore((s) => s.sessionCheckFailed)
-  const logout = useAuthStore((s) => s.logout)
   const activeEnv = useEnvStore((s) => s.activeEnv)
-  const setActiveEnv = useEnvStore((s) => s.setActiveEnv)
   const syncAllTemplates = useStore((s) => s.syncAllTemplates)
   const syncAllTicketsFromBoard = useStore((s) => s.syncAllTicketsFromBoard)
   const startNewCycle = useStore((s) => s.startNewCycle)
@@ -97,14 +90,6 @@ export default function App() {
   const retryHydration = () => {
     setHydrationError(null)
     useStore.persist.rehydrate()
-  }
-
-  // The cached Symphony bearer token belongs to whichever environment's
-  // credentials it was exchanged with — never carry it across a switch.
-  const switchEnv = (env: typeof activeEnv) => {
-    if (env === activeEnv) return
-    resetSymphonyConnection()
-    setActiveEnv(env)
   }
 
   // First-ever login against a brand-new backend has no cycle yet — give it
@@ -181,77 +166,17 @@ export default function App() {
   if (!hydrated) return <FullScreenMessage text="Loading regression data…" />
 
   return (
-    <div className="shell">
-      <IdleTimeoutWarning />
-      <aside className="sidebar">
-        <div className="brand">
-          <BrandMark className="mark" />
-          <span className="name">
-            Vertex
-            <small>Regression Studio</small>
-          </span>
-        </div>
-        <div className="env-switch" role="tablist" aria-label="Environment">
-          {ENVIRONMENTS.map((e) => (
-            <button
-              key={e.id}
-              type="button"
-              role="tab"
-              aria-selected={e.id === activeEnv}
-              className={e.id === activeEnv ? 'active' : ''}
-              onClick={() => switchEnv(e.id)}
-            >
-              {e.label}
-            </button>
-          ))}
-        </div>
-
-        <nav className="nav">
-          <NavLink to="/templates" className={({ isActive }) => (isActive ? 'active' : '')}>
-            <span className="dot" /> Templates
-          </NavLink>
-          <NavLink to="/dashboard" className={({ isActive }) => (isActive ? 'active' : '')}>
-            <span className="dot" /> Regression Dashboard
-          </NavLink>
-          <NavLink to="/activity" className={({ isActive }) => (isActive ? 'active' : '')}>
-            <span className="dot" /> Activity Log
-          </NavLink>
-          {role === 'admin' && (
-            <NavLink to="/settings" className={({ isActive }) => (isActive ? 'active' : '')}>
-              <span className="dot" /> Settings
-            </NavLink>
-          )}
-        </nav>
-
-        <SymphonyStatus />
-        <AutoSyncStatus />
-        <CycleControl />
-
-        <div className="sidebar-foot">
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 6 }}>
-            <span>
-              Signed in as <b>{username}</b> ({roleLabel(role)})
-            </span>
-            <button className="btn small" onClick={() => logout()}>
-              Log out
-            </button>
-          </div>
-          Tracks Symphony templates for regression. Data is shared across everyone signed in to this app, per environment.
-          {role === 'reader' && ' You have read-only access.'}
-          {role === 'team_reader' && ' You have read-only access to your team.'}
-          {(role === 'team_admin' || role === 'team_editor') && " You can only see and act on your own team's templates."}
-        </div>
-      </aside>
-
+    <Shell>
       <Routes>
-        <Route path="/" element={<Navigate to="/templates" replace />} />
+        <Route path="/" element={<OverviewPage />} />
         <Route path="/templates" element={<TemplatesListPage />} />
         <Route path="/templates/:id" element={<TemplateBuilderPage />} />
         <Route path="/dashboard" element={<DashboardPage />} />
+        {role === 'admin' && <Route path="/teams" element={<TeamsGroupsPage />} />}
         <Route path="/activity" element={<ActivityLogPage />} />
         {role === 'admin' && <Route path="/settings" element={<SettingsPage />} />}
-        <Route path="*" element={<Navigate to="/templates" replace />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
-    </div>
+    </Shell>
   )
 }

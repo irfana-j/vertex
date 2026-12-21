@@ -57,9 +57,9 @@ export default function LoginScreen() {
 
   return (
     <div className="login-page">
-      <NetworkBackground />
-      <div className="login-content">
-        <div className="login-brand-side">
+      <div className="login-brand-pane">
+        <NetworkBackground />
+        <div className="login-brand-pane-content">
           <div className="login-brand-row">
             <BrandMark className="login-brand-mark" />
             <span className="login-brand-word">Vertex</span>
@@ -70,8 +70,14 @@ export default function LoginScreen() {
             <br />
             <span>tracked.</span>
           </h1>
+          <p className="login-description">
+            See every Symphony regression before it ships — what's passing, what's running right now, and what needs
+            attention, across both QA environments.
+          </p>
         </div>
+      </div>
 
+      <div className="login-form-pane">
         <div className="login-card">
           <h2>Log in</h2>
           <form onSubmit={handleSubmit}>

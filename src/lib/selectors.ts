@@ -420,6 +420,75 @@ export function computeTeamDashboard(templates: Template[], teams: Team[], cycle
   })
 }
 
+// ---- top-bar notification bell ----
+// Derived entirely from state already in the store — no new backend
+// storage. "Seen" state is tracked client-side only (see NotificationBell),
+// so this always returns the full live list, not an unread subset.
+
+export interface NotificationItem {
+  id: string
+  kind: 'failed_node' | 'overdue_team' | 'stale_ticket'
+  title: string
+  detail: string
+  at: number
+  href: string
+}
+
+export function buildNotifications(
+  templates: Template[],
+  cycles: Cycle[],
+  activeCycleId: string,
+  groups: RegressionGroup[],
+  teams: Team[]
+): NotificationItem[] {
+  const items: NotificationItem[] = []
+  const dash = computeDashboard(templates, cycles, activeCycleId, groups, teams)
+
+  dash.rows
+    .filter((r) => r.status === 'Failed' && !r.ticket)
+    .forEach((r) => {
+      items.push({
+        id: `failed-${r.id}`,
+        kind: 'failed_node',
+        title: `${r.name} failed — no ticket yet`,
+        detail: r.failureReason || 'Unknown reason',
+        at: r.lastRun?.timestamp ?? 0,
+        href: `/templates/${r.id}`,
+      })
+    })
+
+  const cycle = cycles.find((c) => c.id === activeCycleId)
+  if (cycle) {
+    computeTeamDashboard(templates, teams, cycle)
+      .filter((t) => t.isOverdue)
+      .forEach((t) => {
+        items.push({
+          id: `overdue-${t.id}`,
+          kind: 'overdue_team',
+          title: `${t.name} is overdue`,
+          detail: `${t.templatesRunCount}/${t.templateCount} templates run this cycle`,
+          at: cycle.startedAt,
+          href: '/teams',
+        })
+      })
+  }
+
+  dash.allTickets
+    .filter(isTicketStale)
+    .forEach((t) => {
+      items.push({
+        id: `stale-${t.id}`,
+        kind: 'stale_ticket',
+        title: `Ticket ${t.ticketId} needs a follow-up`,
+        detail: `${t.templateName} — no board activity in ${STALE_DAYS}+ days`,
+        at: t.lastActivityAt,
+        href: `/templates/${t.templateId}`,
+      })
+    })
+
+  return items.sort((a, b) => b.at - a.at)
+}
+
 // One point per cycle (closed cycles + the live active one): the share of
 // scenario NODES executed by the end of that cycle, across every tracked
 // template — this is what answers "what did THIS regression period
