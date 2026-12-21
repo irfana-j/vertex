@@ -34,15 +34,20 @@ interface SymphonyEnvConfig {
   password: string
 }
 
-// V1 keeps the original unprefixed env var names (and the original
-// hardcoded fallback hosts) so an existing single-environment deployment's
-// .env keeps working untouched. V2 is new — there's no legacy host to fall
-// back to, so it's SYMPHONY_V2_*-only and simply unconfigured (empty
-// strings) until those are set.
+// V1 keeps the original unprefixed env var names so an existing
+// single-environment deployment's .env keeps working untouched. The
+// fallback hosts below used to be `api.qa.symphony4cloud.com` /
+// `dnd.qa.symphony4cloud.com` — those never existed in DNS at all
+// (NXDOMAIN). The real host is `qa.symphony4cloud.com` with no `api.`/`dnd.`
+// prefix, confirmed by direct nslookup and by a Postman request reaching it
+// (real HTTP response, not a connection failure) — it only resolves to
+// private VPC addresses, so this still only connects from inside that VPC.
+// V2 is new — there's no legacy host to fall back to, so it's
+// SYMPHONY_V2_*-only and simply unconfigured (empty strings) until those are set.
 const CONFIG: Record<VertexEnv, SymphonyEnvConfig> = {
   v1: {
-    tokenUpstream: process.env.SYMPHONY_TOKEN_UPSTREAM || 'https://api.qa.symphony4cloud.com/symphony-core-external/api/auth',
-    dndUpstream: process.env.SYMPHONY_DND_UPSTREAM || 'https://dnd.qa.symphony4cloud.com/symphony-dnd/api',
+    tokenUpstream: process.env.SYMPHONY_TOKEN_UPSTREAM || 'https://qa.symphony4cloud.com/symphony-core-external/api/auth',
+    dndUpstream: process.env.SYMPHONY_DND_UPSTREAM || 'https://qa.symphony4cloud.com/symphony-dnd/api',
     customerCode: process.env.SYMPHONY_CUSTOMER_CODE || '',
     username: process.env.SYMPHONY_USERNAME || '',
     password: decodeBase64(process.env.SYMPHONY_PASSWORD),
