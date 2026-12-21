@@ -132,7 +132,10 @@ app.get('/api/auth/sso/callback', async (req, res, next) => {
     if (!result) return res.status(401).send('Sign-in failed.')
     setSessionCookie(res, result.token)
     logAudit({ actorId: result.user.id, actorUsername: result.user.username, role: result.user.role, action: 'sso_login', targetType: 'session', targetId: null, targetLabel: null, teamIds: result.user.teamIds, details: null, env: null })
-    res.redirect('/')
+    // ?sso=1 tells the client this tab just completed a real sign-in, so it
+    // can mark itself authenticated the same way a password login does —
+    // see src/App.tsx's initial mount effect and src/lib/authTabFlag.ts.
+    res.redirect('/?sso=1')
   } catch (err) {
     next(err)
   }

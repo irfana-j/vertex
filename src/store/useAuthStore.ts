@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import * as api from '../lib/api'
 import type { Role } from '../types'
+import { clearTabAuthenticated, isTabAuthenticated, markTabAuthenticated } from '../lib/authTabFlag'
 
 export type AuthStatus = 'checking' | 'anonymous' | 'authenticated'
 
@@ -22,6 +23,12 @@ interface AuthState {
   // login screen and making an idle-timeout-valid session look expired.
   sessionCheckFailed: boolean
   checkSession: () => Promise<void>
+  // Only for App.tsx's initial mount — gates on the per-tab flag first, so a
+  // brand new tab shows the login screen instead of silently resuming
+  // whatever's logged in on the shared session cookie. Every other caller
+  // (IdleTimeoutWarning, the "couldn't reach server" retry button) already
+  // runs inside a tab that's past this gate, so they call checkSession directly.
+  bootstrapSession: () => Promise<void>
   login: (username: string, password: string) => Promise<boolean>
   logout: () => Promise<void>
 }
@@ -30,7 +37,7 @@ interface AuthState {
 // signed in," never persisted itself (the httpOnly session cookie is what
 // actually survives a reload; this store just reflects it after asking the
 // backend on boot).
-export const useAuthStore = create<AuthState>((set) => ({
+export const useAuthStore = create<AuthState>((set, get) => ({
   status: 'checking',
   role: null,
   username: null,
@@ -55,6 +62,14 @@ export const useAuthStore = create<AuthState>((set) => ({
     await attempt(2)
   },
 
+  bootstrapSession: async () => {
+    if (!isTabAuthenticated()) {
+      set({ status: 'anonymous', role: null, username: null, teamIds: [], sessionCheckFailed: false })
+      return
+    }
+    await get().checkSession()
+  },
+
   login: async (username, password) => {
     set({ error: null })
     try {
@@ -64,6 +79,7 @@ export const useAuthStore = create<AuthState>((set) => ({
       // source of truth for "what can this account see" rather than two
       // endpoints that could drift.
       const session = await api.fetchSession()
+      markTabAuthenticated()
       set({ status: 'authenticated', role, username: session.username ?? username, teamIds: session.teamIds ?? [] })
       return true
     } catch (err) {
@@ -74,6 +90,7 @@ export const useAuthStore = create<AuthState>((set) => ({
 
   logout: async () => {
     await api.logout()
+    clearTabAuthenticated()
     set({ status: 'anonymous', role: null, username: null, teamIds: [] })
   },
 }))

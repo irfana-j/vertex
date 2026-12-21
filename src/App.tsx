@@ -12,6 +12,7 @@ import ActivityLogPage from './pages/ActivityLogPage'
 import { useStore, onHydrationError } from './store/useStore'
 import { useAuthStore } from './store/useAuthStore'
 import { useEnvStore } from './lib/env'
+import { markTabAuthenticated } from './lib/authTabFlag'
 
 const AUTO_SYNC_INTERVAL_MS = 10 * 60 * 1000
 // Matches the 15-minute poll the reference Azure DevOps sync logic uses —
@@ -34,6 +35,7 @@ function FullScreenMessage({ text }: { text: string }) {
 export default function App() {
   const authStatus = useAuthStore((s) => s.status)
   const role = useAuthStore((s) => s.role)
+  const bootstrapSession = useAuthStore((s) => s.bootstrapSession)
   const checkSession = useAuthStore((s) => s.checkSession)
   const sessionCheckFailed = useAuthStore((s) => s.sessionCheckFailed)
   const activeEnv = useEnvStore((s) => s.activeEnv)
@@ -52,8 +54,18 @@ export default function App() {
   const hydratedOnceRef = useRef(false)
 
   useEffect(() => {
-    checkSession()
-  }, [checkSession])
+    // The SSO callback redirects here with ?sso=1 after a real sign-in in
+    // this tab — mark it before bootstrapSession() reads the flag, then
+    // drop the param so it doesn't linger in the URL/history.
+    const params = new URLSearchParams(window.location.search)
+    if (params.get('sso') === '1') {
+      markTabAuthenticated()
+      params.delete('sso')
+      const qs = params.toString()
+      window.history.replaceState({}, '', window.location.pathname + (qs ? `?${qs}` : ''))
+    }
+    bootstrapSession()
+  }, [bootstrapSession])
 
   // The store's backend-backed persist is deliberately not hydrated until
   // we know a session exists (an unauthenticated GET /api/state 401s) —
