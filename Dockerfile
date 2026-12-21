@@ -33,7 +33,7 @@ COPY --from=server-deps /app/node_modules ./node_modules
 COPY --from=server-build /app/dist ./dist
 COPY --from=client-build /app/dist ./client-dist
 # The npm CLI (and corepack) that node:22-alpine ships at this path is never
-# invoked at runtime here — the container only ever runs `node dist/index.js`
+# invoked at runtime here — the container only ever runs `node dist/bootstrap.js`
 # — but its own vendored dependencies (picomatch, ip-address, brace-expansion,
 # postcss-selector-parser, sigstore, pacote, ...) show up as image CVEs in
 # Inspector/ECR scans regardless. Deleting it removes those findings outright
@@ -44,4 +44,4 @@ ENV CLIENT_DIST=/app/client-dist
 ENV PORT=80
 ENV DB_PATH=/app/data/app.db
 EXPOSE 80
-CMD ["node", "dist/index.js"]
+CMD ["node", "dist/bootstrap.js"]
