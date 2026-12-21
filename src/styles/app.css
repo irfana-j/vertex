@@ -66,6 +66,7 @@
   font: 700 12px 'Inter', sans-serif;
   color: var(--text-muted);
   cursor: pointer;
+  white-space: nowrap;
 }
 .env-switch button.active {
   background: var(--primary-soft);
