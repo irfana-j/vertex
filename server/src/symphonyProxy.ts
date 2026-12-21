@@ -32,6 +32,13 @@ interface SymphonyEnvConfig {
   customerCode: string
   username: string
   password: string
+  // A long-lived "background user" JWT generated directly from Symphony's
+  // own account screen — when present, this replaces the interactive
+  // username/password login entirely (see proxySymphonyAuth below) rather
+  // than being exchanged for anything. It's already the exact token shape
+  // Symphony's API expects on every call, same as what the password-based
+  // exchange would otherwise hand back.
+  bearerToken: string
 }
 
 // V1 keeps the original unprefixed env var names so an existing
@@ -51,6 +58,7 @@ const CONFIG: Record<VertexEnv, SymphonyEnvConfig> = {
     customerCode: process.env.SYMPHONY_CUSTOMER_CODE || '',
     username: process.env.SYMPHONY_USERNAME || '',
     password: decodeBase64(process.env.SYMPHONY_PASSWORD),
+    bearerToken: process.env.SYMPHONY_BEARER_TOKEN || '',
   },
   v2: {
     tokenUpstream: process.env.SYMPHONY_V2_TOKEN_UPSTREAM || '',
@@ -58,6 +66,7 @@ const CONFIG: Record<VertexEnv, SymphonyEnvConfig> = {
     customerCode: process.env.SYMPHONY_V2_CUSTOMER_CODE || '',
     username: process.env.SYMPHONY_V2_USERNAME || '',
     password: decodeBase64(process.env.SYMPHONY_V2_PASSWORD),
+    bearerToken: process.env.SYMPHONY_V2_BEARER_TOKEN || '',
   },
 }
 
@@ -89,6 +98,14 @@ async function forward(targetBase: string, req: Request, res: Response, extraHea
 // time. Customer code/username/password live only here now.
 export function proxySymphonyAuth(req: Request, res: Response) {
   const cfg = CONFIG[envFromRequest(req)]
+  // A background-user token means there's nothing to exchange — hand it
+  // straight back in the same { token } shape the client already expects
+  // from a real exchange (see symphonyConnector.ts), and it goes on to be
+  // used exactly like any other Symphony bearer token from here on.
+  if (cfg.bearerToken) {
+    res.status(200).json({ token: cfg.bearerToken })
+    return
+  }
   return forward(cfg.tokenUpstream, req, res, { 'Content-Type': 'application/json' }, {
     customerCode: cfg.customerCode,
     username: cfg.username,
