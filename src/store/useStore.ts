@@ -208,7 +208,7 @@ export interface StoreState {
   exportState: (cycleId?: string) => ExportPayload
   importState: (payload: unknown) => ImportResult
 
-  trackSymphonyTemplate: (symphonyTemplateId: string) => Promise<string | null>
+  trackSymphonyTemplate: (symphonyTemplateId: string, teamId?: string | null) => Promise<string | null>
   refreshTemplateStructure: (id: string) => Promise<void>
   updateTemplateFlow: (id: string, nodes: FlowNode[], edges: FlowEdge[]) => void
   deleteTemplate: (id: string) => void
@@ -409,7 +409,7 @@ export const useStore = create<StoreState>()(
       // dashboard; nothing gets hand-built on a blank canvas anymore.
       // Which GROUP (cloud, or a project) it belongs to comes from
       // Symphony too — this app never infers it from the nodes.
-      trackSymphonyTemplate: async (symphonyTemplateId) => {
+      trackSymphonyTemplate: async (symphonyTemplateId, teamId) => {
         const symphonyTemplate = await getSymphonyTemplate(symphonyTemplateId)
         if (!symphonyTemplate) return null
         const infoNode = createNode('regressionInfo', symphonyTemplate.nodes.length)
@@ -430,7 +430,7 @@ export const useStore = create<StoreState>()(
           lastSyncedAt: Date.now(),
           createdAt: Date.now(),
           updatedAt: Date.now(),
-          teamId: null,
+          teamId: teamId ?? null,
         }
         set((s) => ({ templates: [...s.templates, template] }))
         // Pull in just the latest job right away, instead of showing an

@@ -59,9 +59,10 @@ export function scopeStateForUser(state: AppState, user: AuthedUser): AppState {
 //   - templates: only ones whose CURRENT teamId is already one of this
 //     user's teams get updated at all (ticket/run/log changes merge in
 //     freely); only team_admin may move one of those into another of their
-//     own teams or clear it to no-team; a template id with no current entry
-//     here is a "new template" attempt and is dropped — tracking a new
-//     template is admin-only, enforced by omission here, not a separate check.
+//     own teams or clear it to no-team. A template id with no current entry
+//     here is a "new template" attempt — team_admin may add one, but only
+//     straight into one of their own teams (see the loop below); anyone else
+//     (team_editor) has it dropped, so tracking stays admin/team_admin-only.
 //   - teams: only this user's own team record(s) can change at all. A
 //     record present in `current` but missing from `incoming` is a delete
 //     attempt — applied only for team_admin, since team_editor has no
@@ -71,11 +72,13 @@ export function scopeStateForUser(state: AppState, user: AuthedUser): AppState {
 //     admin-only, enforced the same way (by omission).
 export function mergeAuthorizedWrite(current: AppState, incoming: AppState, user: AuthedUser): AppState {
   const allowed = new Set(user.teamIds)
-  // team_admin can reassign/release templates within its own team(s) and
-  // delete its own team; team_editor can update (but not move/delete) both.
+  // team_admin can reassign/release templates within its own team(s), track
+  // brand-new ones into its own team(s), and delete its own team;
+  // team_editor can update (but not move/delete/add) both.
   const isTeamAdmin = user.role === 'team_admin'
 
   const incomingTemplatesById = new Map(templatesOf(incoming).map((t) => [t.id, t]))
+  const currentTemplateIds = new Set(templatesOf(current).map((t) => t.id))
   const templates = templatesOf(current).map((t) => {
     if (t.teamId == null || !allowed.has(t.teamId as string)) return t
     const inc = incomingTemplatesById.get(t.id)
@@ -84,6 +87,19 @@ export function mergeAuthorizedWrite(current: AppState, incoming: AppState, user
     const teamChangeAllowed = isTeamAdmin && (requestedTeamId === null || allowed.has(requestedTeamId))
     return { ...inc, teamId: teamChangeAllowed ? requestedTeamId : t.teamId }
   })
+
+  // team_admin tracking a brand-new Symphony template — only lands if it's
+  // assigned straight to one of their own teams; one with no team (or a
+  // team outside their scope) is dropped, same as a tampered request.
+  if (isTeamAdmin) {
+    for (const inc of templatesOf(incoming)) {
+      if (currentTemplateIds.has(inc.id)) continue
+      const requestedTeamId = (inc.teamId ?? null) as string | null
+      if (requestedTeamId !== null && allowed.has(requestedTeamId)) {
+        templates.push(inc)
+      }
+    }
+  }
 
   const incomingTeamsById = new Map(teamsOf(incoming).filter((tm) => allowed.has(tm.id)).map((tm) => [tm.id, tm]))
   const teams = teamsOf(current)

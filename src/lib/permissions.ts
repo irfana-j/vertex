@@ -42,6 +42,15 @@ export function canWriteTeam(auth: AuthContext, teamId: string | null): boolean 
   return false
 }
 
+// Can start tracking a brand-new Symphony template. Global admin can track
+// one for any team (or leave it unassigned); team_admin can also track one,
+// but only straight into one of their own team(s) — enforced again
+// server-side in mergeAuthorizedWrite, since this is just the UI gate.
+// team_editor/team_reader/reader never can.
+export function canTrackTemplates(auth: AuthContext): boolean {
+  return auth.role === 'admin' || auth.role === 'team_admin'
+}
+
 // Generic "is this account allowed to write ANYTHING at all" — for actions
 // like "raise a ticket" or "sync" that don't carry a specific teamId to
 // check, because template/ticket visibility is already scoped server-side

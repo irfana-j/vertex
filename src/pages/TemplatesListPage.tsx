@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useStore } from '../store/useStore'
 import { useAuthStore } from '../store/useAuthStore'
-import { hasAnyWriteAccess, isGlobalAdmin } from '../lib/permissions'
+import { canTrackTemplates, hasAnyWriteAccess, isGlobalAdmin } from '../lib/permissions'
 import { formatDateTime } from '../lib/format'
 import { getGroupColor } from '../data/constants'
 import { listSymphonyTemplates, getSymphonyTemplate } from '../lib/symphonyConnector'
@@ -15,7 +15,7 @@ import {
   isRegressionTemplate,
   getLatestRunOverall,
 } from '../lib/selectors'
-import type { DisplayStatus, FlowNode, SymphonyTemplateSummary, Template } from '../types'
+import type { DisplayStatus, FlowNode, SymphonyTemplateSummary, Team, Template } from '../types'
 
 const PAGE_SIZE = 25
 const day = 86400000
@@ -82,9 +82,14 @@ interface TrackTemplatePickerProps {
   trackedSymphonyIds: string[]
   onCancel: () => void
   onTracked: (localId: string) => void
+  // Global admin can leave a newly tracked template unassigned (teamId
+  // null) and assign it later; a team_admin has no "later" — the server
+  // only accepts a new template straight into one of their own teams (see
+  // mergeAuthorizedWrite), so they must pick one here, up front.
+  myTeams: Team[]
 }
 
-function TrackTemplatePicker({ trackedSymphonyIds, onCancel, onTracked }: TrackTemplatePickerProps) {
+function TrackTemplatePicker({ trackedSymphonyIds, onCancel, onTracked, myTeams }: TrackTemplatePickerProps) {
   const trackSymphonyTemplate = useStore((s) => s.trackSymphonyTemplate)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -94,6 +99,7 @@ function TrackTemplatePicker({ trackedSymphonyIds, onCancel, onTracked }: TrackT
   const [trackingId, setTrackingId] = useState<string | null>(null)
   const [trackError, setTrackError] = useState<string | null>(null)
   const [previewId, setPreviewId] = useState<string | null>(null)
+  const [targetTeamId, setTargetTeamId] = useState(myTeams[0]?.id ?? '')
 
   const [search, setSearch] = useState('')
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE)
@@ -124,11 +130,15 @@ function TrackTemplatePicker({ trackedSymphonyIds, onCancel, onTracked }: TrackT
     })
   }, [all, search])
 
+  // null for a global admin (unassigned, assign later); for a team_admin
+  // this is required — myTeams is never empty for that role by construction
+  // (see the canTrack gate in TemplatesListPage below).
+  const isTeamScopedTracker = myTeams.length > 0
   const handleTrack = async (symphonyTemplateId: string) => {
     setTrackingId(symphonyTemplateId)
     setTrackError(null)
     try {
-      const localId = await trackSymphonyTemplate(symphonyTemplateId)
+      const localId = await trackSymphonyTemplate(symphonyTemplateId, isTeamScopedTracker ? targetTeamId : null)
       if (localId) onTracked(localId)
     } catch (err) {
       // trackSymphonyTemplate can throw partway through (e.g. the Symphony
@@ -160,6 +170,24 @@ function TrackTemplatePicker({ trackedSymphonyIds, onCancel, onTracked }: TrackT
           Couldn't finish tracking that template: <b>{trackError}</b> It may already be partially tracked — check the
           templates list, or try again.
         </div>
+      )}
+
+      {isTeamScopedTracker && myTeams.length > 1 && (
+        <div style={{ marginBottom: 14 }}>
+          <label style={{ fontSize: 12, fontWeight: 600, display: 'block', marginBottom: 4 }}>Assign to team</label>
+          <select className="ctrl" value={targetTeamId} onChange={(e) => setTargetTeamId(e.target.value)}>
+            {myTeams.map((tm) => (
+              <option key={tm.id} value={tm.id}>
+                {tm.name}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+      {isTeamScopedTracker && myTeams.length === 1 && (
+        <p style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 14 }}>
+          Will be tracked straight into your team, <b>{myTeams[0].name}</b>.
+        </p>
       )}
 
       {allTemplateCount !== null && totalCount !== null && allTemplateCount > totalCount && (
@@ -228,7 +256,11 @@ function TrackTemplatePicker({ trackedSymphonyIds, onCancel, onTracked }: TrackT
                   <button className="btn small" onClick={() => setPreviewId(previewId === t.id ? null : t.id)}>
                     {previewId === t.id ? 'Hide nodes' : 'View nodes'}
                   </button>
-                  <button className="btn small primary" disabled={trackingId === t.id} onClick={() => handleTrack(t.id)}>
+                  <button
+                    className="btn small primary"
+                    disabled={trackingId === t.id || (isTeamScopedTracker && !targetTeamId)}
+                    onClick={() => handleTrack(t.id)}
+                  >
                     {trackingId === t.id ? 'Tracking…' : 'Track'}
                   </button>
                 </div>
@@ -342,6 +374,11 @@ export default function TemplatesListPage() {
   const auth = { role, teamIds }
   const isAdmin = isGlobalAdmin(auth)
   const canWriteAny = hasAnyWriteAccess(auth)
+  const myTeams = teams.filter((tm) => teamIds.includes(tm.id))
+  // A team_admin assigned to zero teams has nowhere to track a new template
+  // into (the server requires one, see mergeAuthorizedWrite) — don't show
+  // the control until that's fixed in Settings.
+  const canTrack = canTrackTemplates(auth) && (isAdmin || myTeams.length > 0)
   const navigate = useNavigate()
   const activeCycle = cycles.find((c) => c.id === activeCycleId)
 
@@ -463,7 +500,7 @@ export default function TemplatesListPage() {
               <span className={`sync-icon${syncingAll ? ' spinning' : ''}`}>⟳</span> {syncingAll ? 'Syncing all…' : 'Sync all'}
             </button>
           )}
-          {isAdmin && (
+          {canTrack && (
             <button className="btn primary" onClick={() => setPicking(true)}>
               + Track Symphony template
             </button>
@@ -471,11 +508,12 @@ export default function TemplatesListPage() {
         </div>
       </div>
 
-      {picking && isAdmin && (
+      {picking && canTrack && (
         <TrackTemplatePicker
           trackedSymphonyIds={templates.map((t) => t.symphonyTemplateId)}
           onCancel={() => setPicking(false)}
           onTracked={(localId) => navigate(`/templates/${localId}`)}
+          myTeams={isAdmin ? [] : myTeams}
         />
       )}
 
