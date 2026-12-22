@@ -21,7 +21,7 @@ export default function NodeList({ template }: { template: Template }) {
           return (
             <div className="node-list-row" key={n.id}>
               <span
-                className={`node-status-dot ${n.data.isScenario ? (result ? (result.status === 'pass' ? 'pass' : 'fail') : 'none') : 'none'}`}
+                className={`node-status-dot ${n.data.isScenario ? (result ? result.status : 'none') : 'none'}`}
               />
               <div className="node-list-main">
                 <div className="node-list-label">

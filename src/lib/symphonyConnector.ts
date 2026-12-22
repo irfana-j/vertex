@@ -693,11 +693,16 @@ export async function listJobsForTemplate(symphonyTemplateId: string): Promise<S
 // (that only has each node's config/parameters). nodeDetails.nodeId matches
 // stepInfoDetails[i].id one-for-one, which is the same id getSymphonyTemplate()
 // uses for each node, so these line up without any extra mapping step.
-function mapSymphonyNodeStatus(status: string | undefined): 'pass' | 'fail' | null {
+function mapSymphonyNodeStatus(status: string | undefined): 'pass' | 'fail' | 'hold' | null {
   const s = (status || '').toLowerCase()
   if (['finished', 'success', 'completed'].includes(s)) return 'pass'
   if (['failed', 'error'].includes(s)) return 'fail'
-  return null // "Planned"/"Running"/etc. — not yet reached, left out below
+  // On Hold is a real, reached outcome (the node ran and got stuck there),
+  // not a not-yet-reached one — it counts toward executed/total progress
+  // the same as finished/failed. Kept distinct from 'fail' so it doesn't
+  // masquerade as an actual failure (no log, no "raise ticket" prompt).
+  if (['on hold', 'onhold', 'on-hold', 'hold'].includes(s)) return 'hold'
+  return null // "Planned"/"Awaiting"/"Approved"/"Running"/etc. — not yet reached
 }
 
 export async function getJobDetail(jobId: string | number): Promise<SymphonyJobDetail> {

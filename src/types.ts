@@ -36,7 +36,12 @@ export interface FlowEdge {
   animated?: boolean
 }
 
-export type NodeResultStatus = 'pass' | 'fail'
+// 'hold' is a node Symphony has parked on "On Hold" — it has genuinely
+// been reached (counts toward executed/total progress and toward a
+// template counting as "run" this cycle) but didn't pass or fail, so it's
+// kept distinct from 'fail' rather than silently inflating failure counts
+// or triggering a "raise ticket" prompt meant for actual failures.
+export type NodeResultStatus = 'pass' | 'fail' | 'hold'
 
 export interface NodeResult {
   status: NodeResultStatus

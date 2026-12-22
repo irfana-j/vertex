@@ -1069,6 +1069,7 @@ textarea.ctrl { resize: vertical; min-height: 56px; }
 .node-status-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; background: var(--border-strong); }
 .node-status-dot.pass { background: var(--success); }
 .node-status-dot.fail { background: var(--critical); box-shadow: 0 0 0 3px var(--critical-soft); }
+.node-status-dot.hold { background: var(--warning); box-shadow: 0 0 0 3px var(--warning-soft); }
 
 /* ---------- dashboard ---------- */
 .kpi { padding: 16px 18px; }

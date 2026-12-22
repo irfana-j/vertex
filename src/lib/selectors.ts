@@ -85,12 +85,19 @@ export function resolveCycleForTimestamp(cycles: Cycle[], timestamp: number): st
   return match?.id ?? sorted[0]?.id ?? ''
 }
 
-export function getExecutedCount(template: Template, cycleId: string): number {
-  return getRunsInCycle(template, cycleId).length
-}
-
+// A template only counts as "run" this cycle once EVERY one of its scenario
+// nodes has actually been reached — Finished, Failed, or On Hold (see
+// mapSymphonyNodeStatus's pass/fail/hold) — not merely because some job
+// record exists for this cycle. Symphony can stamp a job "Failed" overall
+// while its individual nodes are still sitting at Planned/Awaiting/Approved;
+// until every node gets past that, the template hasn't finished attempting
+// this cycle yet, so counting it as "run" would be misleading (and a 0/N
+// node-progress bar needs to agree with this, not contradict it).
 export function wasExecutedInCycle(template: Template, cycleId: string): boolean {
-  return getExecutedCount(template, cycleId) > 0
+  const scenarioNodes = getScenarioNodes(template)
+  if (!scenarioNodes.length) return false
+  const executedIds = getExecutedScenarioNodeIds(template, cycleId)
+  return scenarioNodes.every((n) => executedIds.has(n.id))
 }
 
 // The chronologically latest run in this cycle, by the job's own finish
@@ -242,7 +249,7 @@ export function computeDashboard(
       passNodes,
       failNodes,
       nodePct: totalNodes ? Math.round((executedNodes / totalNodes) * 100) : 0,
-      executedThisCycle: !!lastRun,
+      executedThisCycle: wasExecutedInCycle(t, activeCycleId),
       status: getStatus(t, activeCycleId),
       failureReason: getFailureReason(t, activeCycleId),
       flaky: isFlaky(t),

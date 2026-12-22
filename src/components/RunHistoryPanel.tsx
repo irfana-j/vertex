@@ -19,9 +19,11 @@ function NodeResultsBreakdown({ template, run }: { template: Template; run: Run 
         const result = run.results[n.id]
         return (
           <div className="node-breakdown-row" key={n.id}>
-            <span className={`node-status-dot ${result ? (result.status === 'pass' ? 'pass' : 'fail') : 'none'}`} />
+            <span className={`node-status-dot ${result ? result.status : 'none'}`} />
             <span className="node-breakdown-label">{n.data.label}</span>
-            {!result && <span className="node-breakdown-note">{run.liveStatus?.[n.id] || 'not reached'}</span>}
+            {(!result || result.status === 'hold') && (
+              <span className="node-breakdown-note">{run.liveStatus?.[n.id] || 'not reached'}</span>
+            )}
             {result?.status === 'fail' && (
               <>
                 <pre className="node-result-log">{result.log || 'No log captured.'}</pre>
