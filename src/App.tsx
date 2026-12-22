@@ -1,14 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { Navigate, Route, Routes } from 'react-router-dom'
-import TemplatesListPage from './pages/TemplatesListPage'
-import TemplateBuilderPage from './pages/TemplateBuilderPage'
-import DashboardPage from './pages/DashboardPage'
-import OverviewPage from './pages/OverviewPage'
-import TeamsGroupsPage from './pages/TeamsGroupsPage'
 import LoginScreen from './components/LoginScreen'
 import Shell from './components/Shell'
-import SettingsPage from './pages/SettingsPage'
-import ActivityLogPage from './pages/ActivityLogPage'
 import { useStore, onHydrationError } from './store/useStore'
 import { useAuthStore } from './store/useAuthStore'
 import { useEnvStore } from './lib/env'
@@ -24,12 +17,32 @@ const TICKET_SYNC_INTERVAL_MS = 15 * 60 * 1000
 // shared state on a shorter interval instead.
 const VIEWER_REFRESH_INTERVAL_MS = 60 * 1000
 
+// Each page is its own chunk, fetched on first visit rather than bundled
+// into the one eagerly-loaded main chunk — the login/overview path no
+// longer pays for e.g. the Dashboard's SVG trend chart or the Settings
+// page's Azure DevOps integration form before either is ever opened.
+const OverviewPage = lazy(() => import('./pages/OverviewPage'))
+const TemplatesListPage = lazy(() => import('./pages/TemplatesListPage'))
+const TemplateBuilderPage = lazy(() => import('./pages/TemplateBuilderPage'))
+const DashboardPage = lazy(() => import('./pages/DashboardPage'))
+const TeamsGroupsPage = lazy(() => import('./pages/TeamsGroupsPage'))
+const ActivityLogPage = lazy(() => import('./pages/ActivityLogPage'))
+const SettingsPage = lazy(() => import('./pages/SettingsPage'))
+
 function FullScreenMessage({ text }: { text: string }) {
   return (
     <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)' }}>
       {text}
     </div>
   )
+}
+
+// Suspense fallback for a lazy-loaded page chunk — sized to the content
+// area it renders inside (Shell's <main>), not the whole viewport like
+// FullScreenMessage above (which only ever appears before Shell itself
+// does, pre-login/pre-hydration).
+function PageLoadingMessage() {
+  return <div style={{ padding: 40, textAlign: 'center', color: 'var(--text-muted)' }}>Loading…</div>
 }
 
 export default function App() {
@@ -179,16 +192,18 @@ export default function App() {
 
   return (
     <Shell>
-      <Routes>
-        <Route path="/" element={<OverviewPage />} />
-        <Route path="/templates" element={<TemplatesListPage />} />
-        <Route path="/templates/:id" element={<TemplateBuilderPage />} />
-        <Route path="/dashboard" element={<DashboardPage />} />
-        {role === 'admin' && <Route path="/teams" element={<TeamsGroupsPage />} />}
-        <Route path="/activity" element={<ActivityLogPage />} />
-        {role === 'admin' && <Route path="/settings" element={<SettingsPage />} />}
-        <Route path="*" element={<Navigate to="/" replace />} />
-      </Routes>
+      <Suspense fallback={<PageLoadingMessage />}>
+        <Routes>
+          <Route path="/" element={<OverviewPage />} />
+          <Route path="/templates" element={<TemplatesListPage />} />
+          <Route path="/templates/:id" element={<TemplateBuilderPage />} />
+          <Route path="/dashboard" element={<DashboardPage />} />
+          {role === 'admin' && <Route path="/teams" element={<TeamsGroupsPage />} />}
+          <Route path="/activity" element={<ActivityLogPage />} />
+          {role === 'admin' && <Route path="/settings" element={<SettingsPage />} />}
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </Suspense>
     </Shell>
   )
 }

@@ -7,7 +7,6 @@ import { getSymphonyTemplate, listJobsForTemplate, getJobDetail } from '../lib/s
 import { envHeader } from '../lib/env'
 import { resolveCycleForTimestamp } from '../lib/selectors'
 import { createAzureDevOpsWorkItem, getTicketStatus, postFollowUpComment, ticketUrl, uploadAzureDevOpsAttachment } from '../lib/devopsConnector'
-import { buildFailureReportPdf } from '../lib/ticketReport'
 import { createSeedData } from './seed'
 import type {
   Cycle,
@@ -661,6 +660,10 @@ export const useStore = create<StoreState>()(
         // either way, the PDF is a bonus attachment.
         let attachment: { url: string; name: string } | undefined
         try {
+          // Dynamically imported: jsPDF pulls in html2canvas transitively,
+          // ~230kB that every page was otherwise loading eagerly just to
+          // have this ready for the rare "raise ticket" click.
+          const { buildFailureReportPdf } = await import('../lib/ticketReport')
           const pdf = buildFailureReportPdf({
             teamName: team?.name ?? null,
             templateName: template?.symphonyTemplateName ?? '',
