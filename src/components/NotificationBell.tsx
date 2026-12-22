@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { useStore } from '../store/useStore'
 import { buildNotifications, type NotificationItem } from '../lib/selectors'
 import { formatDateTime } from '../lib/format'
+import { getBearerTokenExpiryWarning } from '../lib/symphonyConnector'
 
 const STORAGE_KEY = 'vertex.notifications.lastSeen'
 
@@ -10,6 +11,7 @@ const KIND_LABEL: Record<NotificationItem['kind'], string> = {
   failed_node: 'Failed',
   overdue_team: 'Overdue',
   stale_ticket: 'Stale ticket',
+  token_expiring: 'Token expiring',
 }
 
 // Everything here is derived live from state already in the store (see
@@ -26,10 +28,28 @@ export default function NotificationBell() {
   const [open, setOpen] = useState(false)
   const [lastSeen, setLastSeen] = useState<number>(() => Number(window.localStorage.getItem(STORAGE_KEY) || 0))
 
-  const items = useMemo(
-    () => buildNotifications(templates, cycles, activeCycleId || '', groups, teams),
-    [templates, cycles, activeCycleId, groups, teams]
-  )
+  // Not store-derived (see getBearerTokenExpiryWarning's own comment) —
+  // read fresh each render rather than memoized, so it picks up a token
+  // that gets cached mid-session without needing its own store plumbing.
+  const tokenWarning = getBearerTokenExpiryWarning()
+  const items = useMemo(() => {
+    const base = buildNotifications(templates, cycles, activeCycleId || '', groups, teams)
+    if (!tokenWarning) return base
+    return [
+      {
+        id: 'token-expiring',
+        kind: 'token_expiring' as const,
+        title: `Symphony token expires in ${tokenWarning.daysLeft} day${tokenWarning.daysLeft === 1 ? '' : 's'}`,
+        detail: `${formatDateTime(tokenWarning.expiresAt)} — rotate the background-user token before then.`,
+        // Anchored to when the warning window opened (a fixed point
+        // derived from the token's own expiry), not "now" — so it doesn't
+        // read as a fresh unread notification on every unrelated re-render.
+        at: tokenWarning.warningStartAt,
+        href: '/',
+      },
+      ...base,
+    ]
+  }, [templates, cycles, activeCycleId, groups, teams, tokenWarning?.expiresAt, tokenWarning?.daysLeft])
   const unreadCount = items.filter((i) => i.at > lastSeen).length
 
   const toggle = () => {

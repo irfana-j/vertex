@@ -99,6 +99,36 @@ export function resetSymphonyConnection(): void {
   invalidateSymphonyToken()
 }
 
+const TOKEN_EXPIRY_WARNING_DAYS = 30
+const DAY_MS = 86400000
+
+// Surfaces an approaching expiry for the currently active environment's
+// token in the notification bell — only meaningful for a long-lived
+// "background user" token (see server/src/symphonyProxy.ts's
+// bearerToken config): a short exchanged session token's `exp` is always
+// minutes away by design and isn't what this is for. Returns null until
+// something has actually fetched a token this session (there's nothing
+// to warn about yet), and null once past the warning window entirely
+// (the "Symphony Connected"/"Connection failed" status already covers an
+// actually-expired token — this is purely an early heads-up).
+// Pure (no module-cache read) so it's unit-testable on its own — see
+// symphonyConnector.test.ts.
+export function computeTokenExpiryWarning(
+  exp: number | undefined,
+  now: number
+): { expiresAt: number; daysLeft: number; warningStartAt: number } | null {
+  if (typeof exp !== 'number') return null
+  const expiresAt = exp * 1000
+  const warningStartAt = expiresAt - TOKEN_EXPIRY_WARNING_DAYS * DAY_MS
+  const daysLeft = Math.ceil((expiresAt - now) / DAY_MS)
+  if (daysLeft > TOKEN_EXPIRY_WARNING_DAYS || daysLeft < 0) return null
+  return { expiresAt, daysLeft, warningStartAt }
+}
+
+export function getBearerTokenExpiryWarning(): { expiresAt: number; daysLeft: number; warningStartAt: number } | null {
+  return computeTokenExpiryWarning(cachedTokenPayload?.exp, Date.now())
+}
+
 async function getSymphonyBearerToken(): Promise<string | null> {
   if (SYMPHONY_API_TOKEN) return SYMPHONY_API_TOKEN
   if (!SYMPHONY_TOKEN_URL) return null
