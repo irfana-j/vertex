@@ -16,7 +16,7 @@ import { canSyncFromBoard } from '../lib/devopsConnector'
 import { canManageTeam, canWriteTeam, hasAnyWriteAccess, isGlobalAdmin } from '../lib/permissions'
 import Donut from '../components/dashboard/Donut'
 import RollupCard from '../components/dashboard/RollupCard'
-import type { CycleTrendPoint, TicketStatus } from '../types'
+import type { CycleTrendPoint, DisplayStatus, TicketStatus } from '../types'
 
 interface TrendChartProps {
   log: CycleTrendPoint[]
@@ -104,9 +104,10 @@ function TrendChart({ log, selectedCycleId, onSelectCycle }: TrendChartProps) {
   )
 }
 
-function statusClass(status: string): string {
+function statusClass(status: DisplayStatus): string {
   if (status === 'Success') return 'ok'
   if (status === 'Failed') return 'fail'
+  if (status === 'In Progress') return 'progress'
   return 'none'
 }
 function ticketStatusClass(status: string): string {
@@ -552,6 +553,7 @@ export default function DashboardPage() {
               <option>All</option>
               <option>Success</option>
               <option>Failed</option>
+              <option>In Progress</option>
               <option>Not Run</option>
             </select>
           </div>
@@ -625,7 +627,13 @@ export default function DashboardPage() {
                   </td>
                   <td>
                     <span className={`status ${statusClass(r.status)}`}>
-                      {r.status === 'Success' ? '● Success' : r.status === 'Failed' ? '● Failed' : '○ Not run'}
+                      {r.status === 'Success'
+                        ? '● Success'
+                        : r.status === 'Failed'
+                          ? '● Failed'
+                          : r.status === 'In Progress'
+                            ? '◐ In progress'
+                            : '○ Not run'}
                     </span>
                   </td>
                   <td>

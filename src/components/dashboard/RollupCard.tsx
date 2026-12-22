@@ -1,13 +1,14 @@
 import { Link } from 'react-router-dom'
 import Donut from './Donut'
 import { getGroupColor } from '../../data/constants'
-import type { GroupDashboard } from '../../types'
+import type { DisplayStatus, GroupDashboard } from '../../types'
 
 const DAY_MS = 86400000
 
-function statusClass(status: string): string {
+function statusClass(status: DisplayStatus): string {
   if (status === 'Success') return 'ok'
   if (status === 'Failed') return 'fail'
+  if (status === 'In Progress') return 'progress'
   return 'none'
 }
 
@@ -177,7 +178,7 @@ export default function RollupCard({
               <Link key={t.id} to={`/templates/${t.id}`} style={{ textDecoration: 'none', color: 'inherit' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5 }}>
                   <span className={`status ${statusClass(t.status)}`} style={{ fontSize: 11 }}>
-                    {t.status === 'Success' ? '●' : t.status === 'Failed' ? '●' : '○'}
+                    {t.status === 'Success' || t.status === 'Failed' ? '●' : t.status === 'In Progress' ? '◐' : '○'}
                   </span>
                   <span style={{ flex: 1, fontWeight: 600 }}>{t.name}</span>
                   <span style={{ color: 'var(--success)' }}>{t.passNodes}✓</span>

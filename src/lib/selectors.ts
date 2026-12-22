@@ -3,6 +3,7 @@ import type {
   Cycle,
   DashboardRow,
   DashboardSummary,
+  DisplayStatus,
   FlowNode,
   GroupDashboard,
   NodeResult,
@@ -111,10 +112,19 @@ export function getLastRun(template: Template, cycleId: string): Run | null {
   return runs.reduce((latest, r) => (r.timestamp > latest.timestamp ? r : latest), runs[0])
 }
 
-export function getStatus(template: Template, cycleId: string): string {
+// Normalizes Symphony's raw per-job overallStatus text — which can be
+// nearly anything ("On Hold", "Running", "Approved", a literal "Unknown",
+// etc., see symphonyConnector.ts) — into the only states the UI actually
+// means to distinguish. Collapsing every non-Success/Failed raw status
+// into "Not Run" used to hide that a job really did run this cycle (just
+// hasn't reached a terminal outcome yet); collapsing it into "Failed" used
+// to invent failures that never happened. "In Progress" says neither.
+export function getStatus(template: Template, cycleId: string): DisplayStatus {
   const last = getLastRun(template, cycleId)
   if (!last) return 'Not Run'
-  return last.overallStatus
+  if (last.overallStatus === 'Success') return 'Success'
+  if (last.overallStatus === 'Failed') return 'Failed'
+  return 'In Progress'
 }
 
 export function getFailureReason(template: Template, cycleId: string): string | null {
@@ -258,11 +268,16 @@ export function computeDashboard(
       openTicketCount: allTicketsForTemplate.filter(isTicketOpen).length,
       staleTicketCount: allTicketsForTemplate.filter(isTicketStale).length,
       lastRun,
-      comment: lastRun
-        ? lastRun.overallStatus === 'Success'
+      // Matches the normalized `status` above — a raw overallStatus other
+      // than Success/Failed (e.g. "On Hold", "Running") used to get
+      // reported here as a failure it never actually was.
+      comment: !lastRun
+        ? 'Not executed this cycle'
+        : lastRun.overallStatus === 'Success'
           ? 'All checks passed'
-          : `Failed: ${lastRun.failureReason || 'unknown reason'}${ticket ? '' : ' — no ticket logged yet'}`
-        : 'Not executed this cycle',
+          : lastRun.overallStatus === 'Failed'
+            ? `Failed: ${lastRun.failureReason || 'unknown reason'}${ticket ? '' : ' — no ticket logged yet'}`
+            : `Still running — last status: ${lastRun.overallStatus}`,
     }
   })
 
@@ -434,7 +449,10 @@ export function computeTeamDashboard(templates: Template[], teams: Team[], cycle
 
 export interface NotificationItem {
   id: string
-  kind: 'failed_node' | 'overdue_team' | 'stale_ticket'
+  // 'token_expiring' isn't built by buildNotifications below (it has no
+  // store state to derive it from — see symphonyConnector.ts's
+  // getBearerTokenExpiryWarning) — NotificationBell merges it in itself.
+  kind: 'failed_node' | 'overdue_team' | 'stale_ticket' | 'token_expiring'
   title: string
   detail: string
   at: number

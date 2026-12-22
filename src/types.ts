@@ -295,6 +295,13 @@ export interface TemplateMeta {
   labels: string[]
 }
 
+// What the UI actually distinguishes for a template's latest job this
+// cycle — Symphony's own raw overallStatus text can be nearly anything
+// ("On Hold", "Running", "Approved", ...), so every display spot normalizes
+// to one of these four instead of showing (or misreading) that raw text.
+// See getStatus in lib/selectors.ts.
+export type DisplayStatus = 'Success' | 'Failed' | 'In Progress' | 'Not Run'
+
 export interface DashboardRow {
   id: string
   name: string
@@ -308,7 +315,7 @@ export interface DashboardRow {
   failNodes: number
   nodePct: number
   executedThisCycle: boolean
-  status: string
+  status: DisplayStatus
   failureReason: string | null
   flaky: boolean
   ticket: Ticket | null
@@ -350,7 +357,7 @@ export interface GroupDashboardTemplateRow {
   failNodes: number
   testedNodes: number
   pct: number
-  status: string
+  status: DisplayStatus
 }
 
 export interface GroupDashboard {

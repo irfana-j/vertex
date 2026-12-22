@@ -15,16 +15,17 @@ import {
   isRegressionTemplate,
   getLatestRunOverall,
 } from '../lib/selectors'
-import type { FlowNode, SymphonyTemplateSummary, Template } from '../types'
+import type { DisplayStatus, FlowNode, SymphonyTemplateSummary, Template } from '../types'
 
 const PAGE_SIZE = 25
 const day = 86400000
 
-function StatusPill({ status, flaky }: { status: string; flaky: boolean }) {
+function StatusPill({ status, flaky }: { status: DisplayStatus; flaky: boolean }) {
   return (
     <span style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
       {status === 'Success' && <span className="status ok">● Success</span>}
       {status === 'Failed' && <span className="status fail">● Failed</span>}
+      {status === 'In Progress' && <span className="status progress">◐ In progress</span>}
       {status === 'Not Run' && <span className="status none">○ Not run</span>}
       {flaky && <span className="status flaky">⚠ Flaky</span>}
     </span>
