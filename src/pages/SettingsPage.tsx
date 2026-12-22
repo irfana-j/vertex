@@ -78,7 +78,7 @@ function UsersPanel() {
   }
 
   return (
-    <div className="card panel" style={{ maxWidth: 680, marginTop: 16 }}>
+    <div className="card panel resizable-panel" style={{ width: 680, marginTop: 16 }}>
       <h3>Users</h3>
       <p className="p-sub">
         Real named accounts. Admin and Reader see everything; Team Admin/Editor/Reader only ever see the team(s) they're

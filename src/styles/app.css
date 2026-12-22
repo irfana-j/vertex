@@ -724,6 +724,18 @@
   box-shadow: var(--shadow);
 }
 
+/* A panel whose own table scrolls horizontally when content is wider than
+   its box (see .table-wrap) — letting it widen on drag means the table's
+   columns stop being clipped without the user always needing that scrollbar.
+   The native CSS resize handle lives in the bottom-right corner, cursor
+   ew-resize on approach. */
+.resizable-panel {
+  resize: horizontal;
+  overflow: auto;
+  min-width: 420px;
+  max-width: 100%;
+}
+
 /* ---------- template list ---------- */
 .tpl-team-section { margin-top: 32px; }
 .tpl-team-section:first-of-type { margin-top: 0; }
