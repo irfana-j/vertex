@@ -25,6 +25,7 @@ const OverviewPage = lazy(() => import('./pages/OverviewPage'))
 const TemplatesListPage = lazy(() => import('./pages/TemplatesListPage'))
 const TemplateBuilderPage = lazy(() => import('./pages/TemplateBuilderPage'))
 const DashboardPage = lazy(() => import('./pages/DashboardPage'))
+const CycleInsightsPage = lazy(() => import('./pages/CycleInsightsPage'))
 const TeamsGroupsPage = lazy(() => import('./pages/TeamsGroupsPage'))
 const ActivityLogPage = lazy(() => import('./pages/ActivityLogPage'))
 const SettingsPage = lazy(() => import('./pages/SettingsPage'))
@@ -198,6 +199,7 @@ export default function App() {
           <Route path="/templates" element={<TemplatesListPage />} />
           <Route path="/templates/:id" element={<TemplateBuilderPage />} />
           <Route path="/dashboard" element={<DashboardPage />} />
+          <Route path="/cycle-insights" element={<CycleInsightsPage />} />
           {role === 'admin' && <Route path="/teams" element={<TeamsGroupsPage />} />}
           <Route path="/activity" element={<ActivityLogPage />} />
           {role === 'admin' && <Route path="/settings" element={<SettingsPage />} />}

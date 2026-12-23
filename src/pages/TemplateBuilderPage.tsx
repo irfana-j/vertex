@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate, useParams, Link } from 'react-router-dom'
 import { useStore } from '../store/useStore'
 import { useAuthStore } from '../store/useAuthStore'
@@ -9,7 +9,8 @@ import NodeList from '../components/NodeList'
 import RunHistoryPanel from '../components/RunHistoryPanel'
 import { getRegressionNode, getScenarioNodes, getExecutedScenarioNodeIds, getLatestRunOverall } from '../lib/selectors'
 import { formatDateTime } from '../lib/format'
-import type { NodeData } from '../types'
+import { fetchAuditLog } from '../lib/api'
+import type { AuditLogEntry, NodeData } from '../types'
 
 function timeAgo(ts: number | null | undefined): string {
   if (!ts) return 'never'
@@ -45,6 +46,29 @@ export default function TemplateBuilderPage() {
   const [syncing, setSyncing] = useState(false)
   const [syncFlash, setSyncFlash] = useState<string | null>(null)
   const [refreshing, setRefreshing] = useState(false)
+  const [lastTouched, setLastTouched] = useState<AuditLogEntry | null>(null)
+
+  // Who tracked or last reassigned this template — a one-line answer to
+  // "who set this up," pulled from the Activity Log instead of making
+  // someone go filter for it there themselves. Best-effort: a failed fetch
+  // just means the line doesn't show, same as any other optional enrichment
+  // in this app (see raiseTicketForNode's PDF attachment for the pattern).
+  useEffect(() => {
+    if (!id) return
+    let cancelled = false
+    fetchAuditLog(300)
+      .then((entries) => {
+        if (cancelled) return
+        const relevant = entries
+          .filter((e) => e.targetId === id && (e.action === 'template_track' || e.action === 'template_reassign_team'))
+          .sort((a, b) => b.at - a.at)
+        setLastTouched(relevant[0] ?? null)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [id])
 
   const handleSync = async () => {
     if (!id) return
@@ -157,6 +181,12 @@ export default function TemplateBuilderPage() {
               {' · '}Latest job <b className="latest-job-id">{latestRun.id}</b> —{' '}
               <span className={latestRun.overallStatus === 'Success' ? 'sync-strip-ok' : 'sync-strip-fail'}>{latestRun.overallStatus}</span>,{' '}
               {formatDateTime(latestRun.timestamp)}
+            </>
+          )}
+          {lastTouched && (
+            <>
+              {' · '}
+              {lastTouched.action === 'template_track' ? 'Tracked' : 'Reassigned'} by <b>{lastTouched.actorUsername}</b>, {formatDateTime(lastTouched.at)}
             </>
           )}
         </span>

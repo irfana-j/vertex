@@ -1,10 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import {
+  buildNotifications,
+  computeCycleBrightSpots,
+  computeCycleComparison,
+  computeCycleLagAnalysis,
   computeNodeFailureInsights,
   computeTeamTicketSla,
   computeTicketPickupStats,
   computeTicketResolutionStats,
   computeTicketsByAssignee,
+  generateCycleRecommendations,
   getExecutedScenarioNodeIds,
   getRegressionStage,
   getStatus,
@@ -409,5 +414,182 @@ describe('computeTicketPickupStats', () => {
       ],
     })
     expect(computeTicketPickupStats([t]).unpickedCount).toBe(1)
+  })
+})
+
+describe('computeCycleComparison', () => {
+  function team(overrides: Partial<Team> = {}): Team {
+    return { id: 'team-1', name: 'Cloud', regressionBudgetDays: null, ...overrides }
+  }
+
+  it('reports one row per team per cycle, most recent cycle first', () => {
+    const day = 86400000
+    const cycles = [cycle('c1', 0, 10 * day), cycle('c2', 10 * day, null)]
+    const t = template({ teamId: 'team-1', nodes: [regressionInfoNode(), scenarioNode('s1')], runHistory: [run({ id: 'r1', timestamp: 2 * day, cycleId: 'c1', results: { s1: { status: 'pass' } } })] })
+    const rows = computeCycleComparison([t], [team()], cycles)
+    expect(rows.map((r) => r.cycleId)).toEqual(['c2', 'c1'])
+    expect(rows[1].cycleOpen).toBe(false)
+    expect(rows[0].cycleOpen).toBe(true)
+  })
+
+  it('counts tickets raised/closed scoped to that specific cycle', () => {
+    const cycles = [cycle('c1', 0, 1000)]
+    const t = template({
+      teamId: 'team-1',
+      tickets: [
+        ticket({ id: 't1', cycleId: 'c1', status: 'Closed' }),
+        ticket({ id: 't2', cycleId: 'c1', status: 'Open' }),
+        ticket({ id: 't3', cycleId: 'c-other', status: 'Closed' }), // different cycle — excluded
+      ],
+    })
+    const [row] = computeCycleComparison([t], [team()], cycles)
+    expect(row.ticketsRaised).toBe(2)
+    expect(row.ticketsClosed).toBe(1)
+  })
+
+  it('flags metBudget false when the team never finished a cycle with a window set', () => {
+    const day = 86400000
+    const cycles = [cycle('c1', 0, 20 * day)]
+    const t = template({ teamId: 'team-1', nodes: [regressionInfoNode(), scenarioNode('s1')], runHistory: [] })
+    const [row] = computeCycleComparison([t], [team({ regressionBudgetDays: 10 })], cycles)
+    expect(row.metBudget).toBe(false)
+  })
+
+  it('reports metBudget as null when the team has no regression window', () => {
+    const cycles = [cycle('c1', 0, 1000)]
+    const t = template({ teamId: 'team-1' })
+    const [row] = computeCycleComparison([t], [team({ regressionBudgetDays: null })], cycles)
+    expect(row.metBudget).toBe(null)
+  })
+})
+
+describe('computeCycleLagAnalysis', () => {
+  it('ranks templates by how long after a closed cycle started they first ran, highest first', () => {
+    const day = 86400000
+    const cycles = [cycle('c1', 0, 20 * day)]
+    const fast = template({ id: 'fast', teamId: 'team-1', nodes: [regressionInfoNode()], runHistory: [run({ id: 'r1', timestamp: 1 * day, cycleId: 'c1' })] })
+    const slow = template({ id: 'slow', teamId: 'team-1', nodes: [regressionInfoNode()], runHistory: [run({ id: 'r2', timestamp: 8 * day, cycleId: 'c1' })] })
+    const entries = computeCycleLagAnalysis([fast, slow], [], cycles)
+    expect(entries.map((e) => e.templateId)).toEqual(['slow', 'fast'])
+    expect(entries[0].lagDays).toBe(8)
+  })
+
+  it('excludes the still-open active cycle', () => {
+    const day = 86400000
+    const cycles = [cycle('c1', 0, null)]
+    const t = template({ nodes: [regressionInfoNode()], runHistory: [run({ id: 'r1', timestamp: 5 * day, cycleId: 'c1' })] })
+    expect(computeCycleLagAnalysis([t], [], cycles)).toEqual([])
+  })
+
+  it('skips a template that never ran in that closed cycle (a miss, not a lag)', () => {
+    const day = 86400000
+    const cycles = [cycle('c1', 0, 10 * day)]
+    const t = template({ nodes: [regressionInfoNode()], runHistory: [] })
+    expect(computeCycleLagAnalysis([t], [], cycles)).toEqual([])
+  })
+})
+
+describe('computeCycleBrightSpots', () => {
+  it('requires at least 2 closed cycles of history before calling a template reliable', () => {
+    const day = 86400000
+    const cycles = [cycle('c1', 0, 10 * day)]
+    const t = template({
+      nodes: [regressionInfoNode(), scenarioNode('s1')],
+      runHistory: [run({ id: 'r1', timestamp: 1 * day, cycleId: 'c1', results: { s1: { status: 'pass' } } })],
+    })
+    expect(computeCycleBrightSpots([t], [], cycles)).toEqual([])
+  })
+
+  it('ranks qualifying templates by lowest average lag, highest first excluded if pass rate is low', () => {
+    const day = 86400000
+    const cycles = [cycle('c1', 0, 10 * day), cycle('c2', 10 * day, 20 * day)]
+    const clean = template({
+      id: 'clean',
+      nodes: [regressionInfoNode(), scenarioNode('s1')],
+      runHistory: [
+        run({ id: 'r1', timestamp: 1 * day, cycleId: 'c1', results: { s1: { status: 'pass' } } }),
+        run({ id: 'r2', timestamp: 11 * day, cycleId: 'c2', results: { s1: { status: 'pass' } } }),
+      ],
+    })
+    const flaky = template({
+      id: 'flaky',
+      nodes: [regressionInfoNode(), scenarioNode('s1')],
+      runHistory: [
+        run({ id: 'r3', timestamp: 1 * day, cycleId: 'c1', results: { s1: { status: 'fail' } } }),
+        run({ id: 'r4', timestamp: 11 * day, cycleId: 'c2', results: { s1: { status: 'fail' } } }),
+      ],
+    })
+    const entries = computeCycleBrightSpots([clean, flaky], [], cycles)
+    expect(entries.map((e) => e.templateId)).toEqual(['clean'])
+    expect(entries[0].avgPassRate).toBe(100)
+  })
+})
+
+describe('generateCycleRecommendations', () => {
+  it('flags a team that missed its budget in 2+ of its last 3 closed cycles', () => {
+    const rows = [
+      { cycleId: 'c3', cycleLabel: 'c3', cycleOpen: false, teamId: 't1', teamName: 'SAP', stage: 'Blocked' as const, day: 20, templatesRun: 1, templateCount: 2, passRate: 50, budgetDays: 10, metBudget: false, ticketsRaised: 0, ticketsClosed: 0 },
+      { cycleId: 'c2', cycleLabel: 'c2', cycleOpen: false, teamId: 't1', teamName: 'SAP', stage: 'Blocked' as const, day: 15, templatesRun: 1, templateCount: 2, passRate: 50, budgetDays: 10, metBudget: false, ticketsRaised: 0, ticketsClosed: 0 },
+      { cycleId: 'c1', cycleLabel: 'c1', cycleOpen: false, teamId: 't1', teamName: 'SAP', stage: 'Finished' as const, day: 9, templatesRun: 2, templateCount: 2, passRate: 100, budgetDays: 10, metBudget: true, ticketsRaised: 0, ticketsClosed: 0 },
+    ]
+    const recs = generateCycleRecommendations(rows, [], [])
+    expect(recs.some((r) => r.severity === 'critical' && r.text.includes('SAP'))).toBe(true)
+  })
+
+  it('praises a team that met budget in every one of its last 3+ closed cycles', () => {
+    const rows = ['c3', 'c2', 'c1'].map((id, i) => ({
+      cycleId: id,
+      cycleLabel: id,
+      cycleOpen: false,
+      teamId: 't1',
+      teamName: 'Cloud',
+      stage: 'Finished' as const,
+      day: 5 + i,
+      templatesRun: 2,
+      templateCount: 2,
+      passRate: 100,
+      budgetDays: 10,
+      metBudget: true,
+      ticketsRaised: 0,
+      ticketsClosed: 0,
+    }))
+    const recs = generateCycleRecommendations(rows, [], [])
+    expect(recs.some((r) => r.severity === 'positive' && r.text.includes('Cloud'))).toBe(true)
+  })
+
+  it('flags a node failing in more than half its runs', () => {
+    const recs = generateCycleRecommendations([], [{ templateId: 't1', templateName: 'Tpl A', nodeId: 'n1', nodeLabel: 'Create Subnet', failCount: 4, runCount: 5 }], [])
+    expect(recs.some((r) => r.severity === 'warning' && r.text.includes('Create Subnet'))).toBe(true)
+  })
+
+  it('calls out a bright-spot template', () => {
+    const recs = generateCycleRecommendations([], [], [{ templateId: 't1', templateName: 'Tpl A', teamName: 'Cloud', avgLagDays: 1, avgPassRate: 100, cyclesCounted: 3 }])
+    expect(recs.some((r) => r.severity === 'positive' && r.text.includes('Tpl A'))).toBe(true)
+  })
+})
+
+describe('buildNotifications', () => {
+  it('raises a ticket_sla_breach item for a team with an overdue ticket', () => {
+    const day = 86400000
+    const cycles = [cycle('c1', 0, null)]
+    const t = template({
+      teamId: 'team-1',
+      tickets: [ticket({ id: 't1', cycleId: 'c1', status: 'Open', createdAt: Date.now() - 30 * day })],
+    })
+    const team: Team = { id: 'team-1', name: 'Cloud', regressionBudgetDays: 5 }
+    const items = buildNotifications([t], cycles, 'c1', [], [team])
+    expect(items.some((i) => i.kind === 'ticket_sla_breach' && i.title.includes('Cloud'))).toBe(true)
+  })
+
+  it('raises no ticket_sla_breach item for a team with no regression window set', () => {
+    const day = 86400000
+    const cycles = [cycle('c1', 0, null)]
+    const t = template({
+      teamId: 'team-1',
+      tickets: [ticket({ id: 't1', cycleId: 'c1', status: 'Open', createdAt: Date.now() - 30 * day })],
+    })
+    const team: Team = { id: 'team-1', name: 'Cloud', regressionBudgetDays: null }
+    const items = buildNotifications([t], cycles, 'c1', [], [team])
+    expect(items.some((i) => i.kind === 'ticket_sla_breach')).toBe(false)
   })
 })

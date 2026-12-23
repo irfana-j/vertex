@@ -13,6 +13,7 @@ import {
   computeTicketResolutionStats,
   computeTicketsByAssignee,
   getRegressionStage,
+  getTicketsForTemplate,
   isTicketOpen,
   isTicketStale,
   daysSinceActivity,
@@ -256,6 +257,45 @@ export default function DashboardPage() {
   const handleExportCycle = () => {
     const safeLabel = (selectedCycle?.label || 'cycle').replace(/\s+/g, '-')
     downloadJson(exportState(selectedCycleId || undefined), `vertex-${safeLabel}-${dateStamp()}.json`)
+  }
+  // A one-page-per-team PDF meant to replace a status meeting — see
+  // lib/statusReport.ts. Built from the exact same numbers this page
+  // already shows (stage, SLA, failing nodes, resolution/pickup stats).
+  const handleExportStatusReport = async () => {
+    const { buildStatusReportPdf } = await import('../lib/statusReport')
+    const teamSections = teamDash.map((t) => {
+      const sla = teamTicketSla.find((s) => s.teamId === t.id)
+      const teamTemplates = templates.filter((tpl) => tpl.teamId === t.id)
+      const dayNum = Math.floor(((t.finishedAt ?? rollupCycle.closedAt ?? Date.now()) - rollupCycle.startedAt) / DAY_MS) + 1
+      return {
+        teamName: t.name,
+        stage: getRegressionStage(t),
+        day: dayNum,
+        templatesRun: t.templatesRunCount,
+        templateCount: t.templateCount,
+        passRate: t.pct,
+        slaWindowDays: sla?.windowDays ?? null,
+        overdueTicketCount: sla?.overdueTickets.length ?? 0,
+        openTicketCount: teamTemplates.flatMap(getTicketsForTemplate).filter(isTicketOpen).length,
+        topFailingNodes: computeNodeFailureInsights(teamTemplates, 3),
+      }
+    })
+    const pdf = buildStatusReportPdf({
+      cycleLabel: selectedCycle?.label || 'Current',
+      generatedAt: Date.now(),
+      avgResolutionDays: ticketStats.avgResolutionDays,
+      closedCount: ticketStats.closedCount,
+      avgPickupDays: pickupStats.avgPickupDays,
+      unpickedCount: pickupStats.unpickedCount,
+      staleCount: ticketStats.staleCount,
+      teams: teamSections,
+    })
+    const url = URL.createObjectURL(pdf)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `vertex-status-report-${dateStamp()}.pdf`
+    a.click()
+    URL.revokeObjectURL(url)
   }
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
@@ -538,11 +578,14 @@ export default function DashboardPage() {
       </div>
 
       <div className="section">
-        <div className="section-head">
+        <div className="section-head" style={{ alignItems: 'center' }}>
           <div>
             <h2>Insights</h2>
             <p>Where every team stands at a glance, which steps break most often across this template's whole history, and how fast tickets actually get closed.</p>
           </div>
+          <button className="btn small" title="A one-page-per-team PDF summary to forward instead of calling a status meeting" onClick={handleExportStatusReport}>
+            ⬇ Export status report
+          </button>
         </div>
         <div className="overview-row">
           <div className="card panel">

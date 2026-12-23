@@ -68,6 +68,9 @@ export default function Shell({ children }: { children: ReactNode }) {
           <NavLink to="/dashboard" className={({ isActive }) => (isActive ? 'active' : '')}>
             <span className="dot" /> Regression Dashboard
           </NavLink>
+          <NavLink to="/cycle-insights" className={({ isActive }) => (isActive ? 'active' : '')}>
+            <span className="dot" /> Cycle Insights
+          </NavLink>
           {role === 'admin' && (
             <NavLink to="/teams" className={({ isActive }) => (isActive ? 'active' : '')}>
               <span className="dot" /> Teams &amp; Groups

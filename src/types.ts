@@ -462,6 +462,63 @@ export interface TicketPickupStats {
   unpickedCount: number
 }
 
+// ---- Cycle Insights page (cycle-over-cycle comparison and analysis) ----
+
+// One team's result in one cycle — the cycle-over-cycle comparison table's
+// row shape. See computeCycleComparison in lib/selectors.ts.
+export interface CycleComparisonRow {
+  cycleId: string
+  cycleLabel: string
+  // Still the active/open cycle — included so the UI can grey it out or
+  // footnote it as "in progress," since it hasn't had its full run yet.
+  cycleOpen: boolean
+  teamId: string
+  teamName: string
+  stage: RegressionStage
+  day: number
+  templatesRun: number
+  templateCount: number
+  passRate: number
+  // null when the team has no regression window set.
+  budgetDays: number | null
+  // null when budgetDays is null (no SLA tracked for this team/cycle).
+  metBudget: boolean | null
+  ticketsRaised: number
+  ticketsClosed: number
+}
+
+// One template's slowest-to-start showing in one closed cycle — "which
+// part caused the delay." See computeCycleLagAnalysis in lib/selectors.ts.
+export interface CycleLagEntry {
+  cycleId: string
+  cycleLabel: string
+  templateId: string
+  templateName: string
+  teamName: string | null
+  // Days between the cycle starting and this template's first run in it.
+  lagDays: number
+}
+
+// A template that reliably starts early and passes clean across multiple
+// closed cycles — "what's going smoothly." See computeCycleBrightSpots in
+// lib/selectors.ts.
+export interface CycleBrightSpotEntry {
+  templateId: string
+  templateName: string
+  teamName: string | null
+  avgLagDays: number
+  avgPassRate: number
+  cyclesCounted: number
+}
+
+// A deterministic, templated sentence generated from the numbers above —
+// NOT an LLM call, this app has no AI integration. See
+// generateCycleRecommendations in lib/selectors.ts.
+export interface CycleRecommendation {
+  severity: 'critical' | 'warning' | 'positive'
+  text: string
+}
+
 export interface CycleTrendPoint {
   cycleId: string
   label: string

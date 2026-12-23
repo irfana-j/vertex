@@ -11,6 +11,7 @@ const KIND_LABEL: Record<NotificationItem['kind'], string> = {
   failed_node: 'Failed',
   overdue_team: 'Overdue',
   stale_ticket: 'Stale ticket',
+  ticket_sla_breach: 'SLA breach',
   token_expiring: 'Token expiring',
 }
 

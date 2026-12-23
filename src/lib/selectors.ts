@@ -1,4 +1,8 @@
 import type {
+  CycleBrightSpotEntry,
+  CycleComparisonRow,
+  CycleLagEntry,
+  CycleRecommendation,
   CycleTrendPoint,
   Cycle,
   DashboardRow,
@@ -474,7 +478,7 @@ export interface NotificationItem {
   // 'token_expiring' isn't built by buildNotifications below (it has no
   // store state to derive it from — see symphonyConnector.ts's
   // getBearerTokenExpiryWarning) — NotificationBell merges it in itself.
-  kind: 'failed_node' | 'overdue_team' | 'stale_ticket' | 'token_expiring'
+  kind: 'failed_node' | 'overdue_team' | 'stale_ticket' | 'ticket_sla_breach' | 'token_expiring'
   title: string
   detail: string
   at: number
@@ -530,6 +534,19 @@ export function buildNotifications(
         detail: `${t.templateName} — no board activity in ${STALE_DAYS}+ days`,
         at: t.lastActivityAt,
         href: `/templates/${t.templateId}`,
+      })
+    })
+
+  computeTeamTicketSla(templates, teams)
+    .filter((s) => s.overdueTickets.length > 0)
+    .forEach((s) => {
+      items.push({
+        id: `sla-${s.teamId}`,
+        kind: 'ticket_sla_breach',
+        title: `${s.teamName} has ${s.overdueTickets.length} ticket${s.overdueTickets.length === 1 ? '' : 's'} past its SLA`,
+        detail: s.overdueTickets.map((t) => `${t.ticketId} (${t.daysOpen}d open)`).join(', '),
+        at: Date.now(),
+        href: '/dashboard',
       })
     })
 
@@ -681,4 +698,174 @@ export function computeTicketPickupStats(templates: Template[]): TicketPickupSta
     avgPickupDays: pickupDays.length ? Math.round((pickupDays.reduce((s, d) => s + d, 0) / pickupDays.length) * 10) / 10 : null,
     unpickedCount,
   }
+}
+
+// ---- Cycle Insights page ----
+// Everything below answers "how did past cycles actually go, and what
+// does that say to do differently" — a different lens from the rest of
+// this file, which is mostly "what's the state of the active cycle right
+// now." Built entirely from cycles/templates/teams already in the store;
+// no new state, no AI call — generateCycleRecommendations at the bottom
+// is template-generated text from real thresholds, not an LLM.
+
+// One row per (team × cycle), most recent cycle first — the cycle-over-
+// cycle comparison table. computeTeamDashboard already takes a single
+// Cycle and correctly scopes isOverdue/finishedAt to THAT cycle's own
+// startedAt/closedAt (not "now"), so calling it once per cycle is exactly
+// right for historical cycles, not just the active one.
+export function computeCycleComparison(templates: Template[], teams: Team[], cycles: Cycle[]): CycleComparisonRow[] {
+  const sortedCycles = [...cycles].sort((a, b) => b.startedAt - a.startedAt)
+  const rows: CycleComparisonRow[] = []
+  for (const cycle of sortedCycles) {
+    const dash = computeTeamDashboard(templates, teams, cycle)
+    for (const g of dash) {
+      const team = teams.find((t) => t.id === g.id)
+      const budgetDays = team?.regressionBudgetDays ?? null
+      const dayNumber = Math.floor(((g.finishedAt ?? cycle.closedAt ?? Date.now()) - cycle.startedAt) / day) + 1
+      const teamTemplates = templates.filter((t) => t.teamId === g.id)
+      const cycleTickets = teamTemplates.flatMap((t) => getTicketsForTemplate(t)).filter((tk) => tk.cycleId === cycle.id)
+      rows.push({
+        cycleId: cycle.id,
+        cycleLabel: cycle.label,
+        cycleOpen: cycle.closedAt === null,
+        teamId: g.id,
+        teamName: g.name,
+        stage: getRegressionStage(g),
+        day: dayNumber,
+        templatesRun: g.templatesRunCount,
+        templateCount: g.templateCount,
+        passRate: g.pct,
+        budgetDays,
+        metBudget: budgetDays === null ? null : g.finishedAt !== null && dayNumber <= budgetDays,
+        ticketsRaised: cycleTickets.length,
+        ticketsClosed: cycleTickets.filter((tk) => tk.status === 'Closed').length,
+      })
+    }
+  }
+  return rows
+}
+
+// Per closed cycle, the templates that took longest to get their first run
+// — "which part caused the delay." Open cycles are excluded: a template
+// that just hasn't run YET in the still-running active cycle isn't a lag,
+// it's simply not due yet.
+export function computeCycleLagAnalysis(templates: Template[], teams: Team[], cycles: Cycle[], limit = 8): CycleLagEntry[] {
+  const tracked = templates.filter(isRegressionTemplate)
+  const entries: CycleLagEntry[] = []
+  for (const cycle of cycles.filter((c) => c.closedAt !== null)) {
+    for (const t of tracked) {
+      const runs = getRunsInCycle(t, cycle.id)
+      if (!runs.length) continue
+      const firstRun = Math.min(...runs.map((r) => r.timestamp))
+      const team = teams.find((tm) => tm.id === t.teamId)
+      entries.push({
+        cycleId: cycle.id,
+        cycleLabel: cycle.label,
+        templateId: t.id,
+        templateName: t.symphonyTemplateName,
+        teamName: team?.name ?? null,
+        lagDays: Math.round(((firstRun - cycle.startedAt) / day) * 10) / 10,
+      })
+    }
+  }
+  return entries.sort((a, b) => b.lagDays - a.lagDays).slice(0, limit)
+}
+
+// Templates that reliably start early AND pass clean across more than one
+// closed cycle — the inverse of computeCycleLagAnalysis above. Requires at
+// least 2 closed cycles of history for a template before calling it
+// "reliable" — one good cycle could just be luck.
+export function computeCycleBrightSpots(templates: Template[], teams: Team[], cycles: Cycle[], limit = 8): CycleBrightSpotEntry[] {
+  const closedCycles = cycles.filter((c) => c.closedAt !== null)
+  const tracked = templates.filter(isRegressionTemplate)
+  const entries: CycleBrightSpotEntry[] = []
+  for (const t of tracked) {
+    const team = teams.find((tm) => tm.id === t.teamId)
+    const lagDaysList: number[] = []
+    const passRateList: number[] = []
+    for (const cycle of closedCycles) {
+      const runs = getRunsInCycle(t, cycle.id)
+      if (!runs.length) continue
+      const firstRun = Math.min(...runs.map((r) => r.timestamp))
+      lagDaysList.push((firstRun - cycle.startedAt) / day)
+      const scenarioNodes = getScenarioNodes(t)
+      const results = getNodeResultsInCycle(t, cycle.id)
+      const passCount = scenarioNodes.filter((n) => results[n.id]?.status === 'pass').length
+      passRateList.push(scenarioNodes.length ? (passCount / scenarioNodes.length) * 100 : 0)
+    }
+    if (lagDaysList.length < 2) continue
+    const avgLagDays = lagDaysList.reduce((s, d) => s + d, 0) / lagDaysList.length
+    const avgPassRate = passRateList.reduce((s, d) => s + d, 0) / passRateList.length
+    entries.push({
+      templateId: t.id,
+      templateName: t.symphonyTemplateName,
+      teamName: team?.name ?? null,
+      avgLagDays: Math.round(avgLagDays * 10) / 10,
+      avgPassRate: Math.round(avgPassRate),
+      cyclesCounted: lagDaysList.length,
+    })
+  }
+  return entries
+    .filter((e) => e.avgPassRate >= 80)
+    .sort((a, b) => a.avgLagDays - b.avgLagDays)
+    .slice(0, limit)
+}
+
+// Turns the numbers above into plain-English bullets — deterministic,
+// templated sentences from real thresholds (NOT an LLM call; this app has
+// no AI integration). This is the Cycle Insights page's headline content.
+export function generateCycleRecommendations(
+  comparisonRows: CycleComparisonRow[],
+  nodeInsights: NodeFailureInsight[],
+  brightSpots: CycleBrightSpotEntry[]
+): CycleRecommendation[] {
+  const recs: CycleRecommendation[] = []
+
+  const byTeam = new Map<string, CycleComparisonRow[]>()
+  comparisonRows
+    .filter((r) => !r.cycleOpen)
+    .forEach((r) => {
+      const list = byTeam.get(r.teamId) ?? []
+      list.push(r)
+      byTeam.set(r.teamId, list)
+    })
+
+  for (const rows of byTeam.values()) {
+    if (!rows.length) continue
+    // rows are already most-recent-cycle-first (see computeCycleComparison)
+    const recent = rows.slice(0, 3)
+    const withBudget = recent.filter((r) => r.budgetDays !== null)
+    if (withBudget.length < 2) continue
+    const missed = withBudget.filter((r) => r.metBudget === false).length
+    if (missed >= 2) {
+      recs.push({
+        severity: 'critical',
+        text: `${rows[0].teamName} has missed its ${rows[0].budgetDays}-day regression window in ${missed} of its last ${withBudget.length} cycles — worth reviewing its window or what's blocking it.`,
+      })
+    } else if (missed === 0 && withBudget.length >= 3) {
+      recs.push({
+        severity: 'positive',
+        text: `${rows[0].teamName} has finished within its ${rows[0].budgetDays}-day window in every one of its last ${withBudget.length} cycles.`,
+      })
+    }
+  }
+
+  nodeInsights
+    .filter((n) => n.runCount >= 3 && n.failCount / n.runCount > 0.5)
+    .slice(0, 3)
+    .forEach((n) => {
+      recs.push({
+        severity: 'warning',
+        text: `"${n.nodeLabel}" in ${n.templateName} has failed in ${Math.round((n.failCount / n.runCount) * 100)}% of its runs (${n.failCount}/${n.runCount}) — likely worth fixing or reviewing before the next cycle.`,
+      })
+    })
+
+  brightSpots.slice(0, 2).forEach((b) => {
+    recs.push({
+      severity: 'positive',
+      text: `${b.templateName}${b.teamName ? ` (${b.teamName})` : ''} consistently starts early and runs clean — avg ${b.avgPassRate}% pass rate, first run around day ${Math.round(b.avgLagDays) + 1}, across its last ${b.cyclesCounted} cycles.`,
+    })
+  })
+
+  return recs
 }
