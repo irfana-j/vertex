@@ -16,7 +16,7 @@ import {
 } from '../lib/selectors'
 import { getGroupColor, TICKET_STATUSES } from '../data/constants'
 import { canSyncFromBoard } from '../lib/devopsConnector'
-import { canManageTeam, canWriteTeam, hasAnyWriteAccess, isGlobalAdmin } from '../lib/permissions'
+import { canWriteTeam, hasAnyWriteAccess, isGlobalAdmin } from '../lib/permissions'
 import Donut from '../components/dashboard/Donut'
 import RollupCard from '../components/dashboard/RollupCard'
 import type { CycleTrendPoint, DisplayStatus, TicketStatus } from '../types'
@@ -129,8 +129,6 @@ export default function DashboardPage() {
   const activeCycleId = useStore((s) => s.activeCycleId)
   const groups = useStore((s) => s.groups)
   const teams = useStore((s) => s.teams)
-  const deleteGroup = useStore((s) => s.deleteGroup)
-  const deleteTeam = useStore((s) => s.deleteTeam)
   const setTeamRegressionBudget = useStore((s) => s.setTeamRegressionBudget)
   const exportState = useStore((s) => s.exportState)
   const importState = useStore((s) => s.importState)
@@ -362,8 +360,8 @@ export default function DashboardPage() {
         </div>
         <div className="overview-kpis">
           <div
-            className="card kpi"
-            title={
+            className="card kpi accent-warning"
+            data-tooltip={
               dash.staleTicketsCount > 0
                 ? `${dash.staleTicketsCount} stale (5+ days with no board activity): ${dash.allTickets
                     .filter(isTicketStale)
@@ -380,8 +378,8 @@ export default function DashboardPage() {
             </div>
           </div>
           <div
-            className="card kpi"
-            title={
+            className="card kpi accent-critical"
+            data-tooltip={
               dash.flakyCount
                 ? `Mixed pass/fail in recent runs: ${dash.rows
                     .filter((r) => r.flaky)
@@ -422,14 +420,6 @@ export default function DashboardPage() {
                 cycleClosedAt={rollupCycle.closedAt}
                 expanded={expandedTeamId === tm.id}
                 onToggleExpand={() => setExpandedTeamId(expandedTeamId === tm.id ? null : tm.id)}
-                onDelete={
-                  canManageTeam(auth, tm.id)
-                    ? () => {
-                        if (confirm(`Delete team "${tm.name}"? Templates stay tracked — this only clears their team.`)) deleteTeam(tm.id)
-                      }
-                    : undefined
-                }
-                deleteNoun="team"
                 emptyTemplatesLabel="No templates assigned to this team yet."
                 budgetDays={teams.find((t) => t.id === tm.id)?.regressionBudgetDays ?? null}
                 onChangeBudgetDays={canWriteTeam(auth, tm.id) ? (days) => setTeamRegressionBudget(tm.id, days) : undefined}
@@ -462,14 +452,6 @@ export default function DashboardPage() {
                 cycleClosedAt={rollupCycle.closedAt}
                 expanded={expandedGroupId === g.id}
                 onToggleExpand={() => setExpandedGroupId(expandedGroupId === g.id ? null : g.id)}
-                onDelete={
-                  isAdmin
-                    ? () => {
-                        if (confirm(`Delete group "${g.name}"? Templates stay tracked — this only removes the grouping.`)) deleteGroup(g.id)
-                      }
-                    : undefined
-                }
-                deleteNoun="group"
                 emptyTemplatesLabel="No templates in this group yet."
               />
             ))}
@@ -602,8 +584,8 @@ export default function DashboardPage() {
             <p className="p-sub">This cycle only — raised against a template's own run, resolved on the board.</p>
             <div className="overview-kpis" style={{ gridTemplateColumns: 'repeat(2, 1fr)', marginTop: 10 }}>
               <div
-                className="card kpi"
-                title={
+                className="card kpi accent-success"
+                data-tooltip={
                   ticketStats.closedCount
                     ? `${ticketStats.closedCount} ticket${ticketStats.closedCount === 1 ? '' : 's'} closed this cycle, averaging ${ticketStats.avgResolutionDays ?? '—'} day${ticketStats.avgResolutionDays === 1 ? '' : 's'} from raised to resolved.`
                     : 'No tickets closed this cycle yet.'
@@ -614,8 +596,8 @@ export default function DashboardPage() {
                 <div className="foot">{ticketStats.closedCount} closed this cycle</div>
               </div>
               <div
-                className="card kpi"
-                title={
+                className="card kpi accent-warning"
+                data-tooltip={
                   ticketStats.staleCount
                     ? `${ticketStats.staleCount} open ticket${ticketStats.staleCount === 1 ? '' : 's'} this cycle with no board activity in 5+ days — needs a follow-up.`
                     : 'No stale tickets this cycle.'

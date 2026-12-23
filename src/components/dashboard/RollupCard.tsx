@@ -18,8 +18,6 @@ interface RollupCardProps {
   cycleClosedAt: number | null
   expanded: boolean
   onToggleExpand: () => void
-  onDelete?: () => void
-  deleteNoun: string
   emptyTemplatesLabel: string
   // Only Team cards carry a regression window — each team runs its own
   // schedule, so this isn't one fixed app-wide value anymore (see
@@ -43,8 +41,6 @@ export default function RollupCard({
   cycleClosedAt,
   expanded,
   onToggleExpand,
-  onDelete,
-  deleteNoun,
   emptyTemplatesLabel,
   budgetDays,
   onChangeBudgetDays,
@@ -70,8 +66,14 @@ export default function RollupCard({
       ? `${notRunNames.slice(0, NAMES_SHOWN).join(', ')}, +${notRunNames.length - NAMES_SHOWN} more`
       : notRunNames.join(', ')
 
+  // A mild tint of the card's own identity color (same one as its dot) so a
+  // row of cards reads as visually distinct at a glance — skipped while
+  // overdue, since .cc-overdue's own critical-tinted background and glow
+  // take over as the more urgent signal.
+  const cardStyle = !g.isOverdue ? { background: `color-mix(in srgb, ${color} 7%, var(--surface))`, borderLeft: `4px solid ${color}` } : undefined
+
   return (
-    <div className={`card cloud-card${g.isOverdue ? ' cc-overdue' : ''}`}>
+    <div className={`card cloud-card${g.isOverdue ? ' cc-overdue' : ''}`} style={cardStyle}>
       <div className="cc-top" style={{ justifyContent: 'space-between' }}>
         <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <span className="cloud-dot" style={{ background: color, width: 10, height: 10 }} />
@@ -88,11 +90,6 @@ export default function RollupCard({
             </span>
           ) : (
             g.templateCount > 0 && <span className="rollup-badge progress">Day {dayNumber}</span>
-          )}
-          {onDelete && (
-            <button className="icon-btn" title={`Delete ${deleteNoun} (templates stay tracked)`} onClick={onDelete}>
-              ✕
-            </button>
           )}
         </span>
       </div>

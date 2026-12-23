@@ -97,16 +97,16 @@ export default function OverviewPage() {
 
       <div className="overview-kpis" style={{ gridTemplateColumns: 'repeat(4, minmax(160px, 1fr))' }}>
         <div
-          className="card kpi"
-          title={`${dash.totalTemplates} template${dash.totalTemplates === 1 ? '' : 's'} enabled for regression this cycle. ${dash.untrackedCount} more exist in Symphony but ${dash.untrackedCount === 1 ? "isn't" : "aren't"} tracked here yet (missing a Template Info node, disabled, or no Regression label).`}
+          className="card kpi accent-primary"
+          data-tooltip={`${dash.totalTemplates} template${dash.totalTemplates === 1 ? '' : 's'} enabled for regression this cycle. ${dash.untrackedCount} more exist in Symphony but ${dash.untrackedCount === 1 ? "isn't" : "aren't"} tracked here yet (missing a Template Info node, disabled, or no Regression label).`}
         >
           <div className="label">Templates tracked</div>
           <div className="value">{dash.totalTemplates}</div>
           <div className="foot">{dash.untrackedCount} not yet tracked</div>
         </div>
         <div
-          className="card kpi"
-          title={`${dash.executedNodesSum}/${dash.totalNodesSum} scenario nodes executed across every tracked template. ${dash.executedCount}/${dash.totalTemplates} templates have run at least once this cycle; ${dash.pendingCount} haven't run yet.`}
+          className="card kpi accent-success"
+          data-tooltip={`${dash.executedNodesSum}/${dash.totalNodesSum} scenario nodes executed across every tracked template. ${dash.executedCount}/${dash.totalTemplates} templates have run at least once this cycle; ${dash.pendingCount} haven't run yet.`}
         >
           <div className="label">Pass rate</div>
           <div className="value">{dash.overallPct}%</div>
@@ -115,8 +115,8 @@ export default function OverviewPage() {
           </div>
         </div>
         <div
-          className="card kpi"
-          title={
+          className="card kpi accent-critical"
+          data-tooltip={
             needsAttention.length
               ? `Failing or flaky: ${needsAttention.map((r) => r.name).join(', ')}${dash.openTicketsCount ? ` — ${dash.openTicketsCount} open ticket${dash.openTicketsCount === 1 ? '' : 's'} against these` : ''}`
               : 'Nothing failing or flaky this cycle.'
@@ -127,8 +127,8 @@ export default function OverviewPage() {
           <div className="foot">{dash.openTicketsCount} open tickets</div>
         </div>
         <div
-          className="card kpi"
-          title={
+          className="card kpi accent-info"
+          data-tooltip={
             overdueTeams
               ? `${overdueTeams}/${teams.length} team${teams.length === 1 ? '' : 's'} past their regression window: ${teamDash
                   .filter((t) => t.isOverdue)
