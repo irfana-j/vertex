@@ -8,6 +8,7 @@ import {
   computeTeamDashboard,
   computeCycleTrend,
   computeNodeFailureInsights,
+  computeTeamTicketSla,
   computeTicketResolutionStats,
   getRegressionStage,
   isTicketOpen,
@@ -162,7 +163,8 @@ export default function DashboardPage() {
   const groupDash = computeCustomGroupDashboard(templates, groups, rollupCycle)
   const teamDash = computeTeamDashboard(templates, teams, rollupCycle)
   const nodeInsights = computeNodeFailureInsights(templates)
-  const ticketStats = computeTicketResolutionStats(templates, selectedCycleId || '')
+  const ticketStats = computeTicketResolutionStats(templates)
+  const teamTicketSla = computeTeamTicketSla(templates, teams)
   const [expandedGroupId, setExpandedGroupId] = useState<string | null>(null)
   const [expandedTeamId, setExpandedTeamId] = useState<string | null>(null)
   const cycleTrend = computeCycleTrend(templates, cycles)
@@ -423,6 +425,7 @@ export default function DashboardPage() {
                 emptyTemplatesLabel="No templates assigned to this team yet."
                 budgetDays={teams.find((t) => t.id === tm.id)?.regressionBudgetDays ?? null}
                 onChangeBudgetDays={canWriteTeam(auth, tm.id) ? (days) => setTeamRegressionBudget(tm.id, days) : undefined}
+                ticketSla={teamTicketSla.find((s) => s.teamId === tm.id)}
               />
             ))}
           </div>
@@ -533,7 +536,6 @@ export default function DashboardPage() {
       <div className="section">
         <div className="section-head">
           <div>
-            <span className="eyebrow">Stage by stage</span>
             <h2>Insights</h2>
             <p>Where every team stands at a glance, which steps break most often across this template's whole history, and how fast tickets actually get closed.</p>
           </div>
@@ -553,6 +555,7 @@ export default function DashboardPage() {
                       <th>Day</th>
                       <th>Templates run</th>
                       <th>Pass rate</th>
+                      <th>Tickets SLA</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -560,6 +563,7 @@ export default function DashboardPage() {
                       const stage = getRegressionStage(t)
                       const dayNum = Math.floor(((t.finishedAt ?? rollupCycle.closedAt ?? Date.now()) - rollupCycle.startedAt) / DAY_MS) + 1
                       const stageClass = stage === 'Finished' ? 'finished' : stage === 'Blocked' ? 'overdue' : stage === 'In progress' ? 'progress' : 'notstarted'
+                      const sla = teamTicketSla.find((s) => s.teamId === t.id)
                       return (
                         <tr key={t.id}>
                           <td style={{ fontWeight: 700 }}>{t.name}</td>
@@ -571,6 +575,24 @@ export default function DashboardPage() {
                             {t.templatesRunCount}/{t.templateCount}
                           </td>
                           <td>{t.pct}%</td>
+                          <td>
+                            {sla?.windowDays == null ? (
+                              <span className="rollup-badge notstarted">No window set</span>
+                            ) : sla.overdueTickets.length > 0 ? (
+                              <span
+                                className="rollup-badge overdue"
+                                data-tooltip={`Past this team's ${sla.windowDays}-day window: ${sla.overdueTickets
+                                  .map((x) => `${x.ticketId} (${x.templateName}, ${x.daysOpen}d open)`)
+                                  .join(', ')}`}
+                              >
+                                ⚠ {sla.overdueTickets.length} over SLA
+                              </span>
+                            ) : (
+                              <span className="rollup-badge finished" data-tooltip={`No open ticket has outlived this team's ${sla.windowDays}-day window.`}>
+                                ✓ Within SLA
+                              </span>
+                            )}
+                          </td>
                         </tr>
                       )
                     })}
@@ -581,26 +603,26 @@ export default function DashboardPage() {
           </div>
           <div className="card panel">
             <h3>Tickets: time to close</h3>
-            <p className="p-sub">This cycle only — raised against a template's own run, resolved on the board.</p>
+            <p className="p-sub">Across every cycle — raised against a template's own run, resolved on the board.</p>
             <div className="overview-kpis" style={{ gridTemplateColumns: 'repeat(2, 1fr)', marginTop: 10 }}>
               <div
                 className="card kpi accent-success"
                 data-tooltip={
                   ticketStats.closedCount
-                    ? `${ticketStats.closedCount} ticket${ticketStats.closedCount === 1 ? '' : 's'} closed this cycle, averaging ${ticketStats.avgResolutionDays ?? '—'} day${ticketStats.avgResolutionDays === 1 ? '' : 's'} from raised to resolved.`
-                    : 'No tickets closed this cycle yet.'
+                    ? `${ticketStats.closedCount} ticket${ticketStats.closedCount === 1 ? '' : 's'} closed so far, averaging ${ticketStats.avgResolutionDays ?? '—'} day${ticketStats.avgResolutionDays === 1 ? '' : 's'} from raised to resolved.`
+                    : 'No tickets closed yet.'
                 }
               >
                 <div className="label">Avg. days to close</div>
                 <div className="value">{ticketStats.avgResolutionDays ?? '—'}</div>
-                <div className="foot">{ticketStats.closedCount} closed this cycle</div>
+                <div className="foot">{ticketStats.closedCount} closed so far</div>
               </div>
               <div
                 className="card kpi accent-warning"
                 data-tooltip={
                   ticketStats.staleCount
-                    ? `${ticketStats.staleCount} open ticket${ticketStats.staleCount === 1 ? '' : 's'} this cycle with no board activity in 5+ days — needs a follow-up.`
-                    : 'No stale tickets this cycle.'
+                    ? `${ticketStats.staleCount} open ticket${ticketStats.staleCount === 1 ? '' : 's'} with no board activity in 5+ days — needs a follow-up.`
+                    : 'No stale tickets right now.'
                 }
               >
                 <div className="label">Stale right now</div>

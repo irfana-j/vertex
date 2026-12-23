@@ -421,10 +421,23 @@ export interface NodeFailureInsight {
 // See computeTicketResolutionStats in lib/selectors.ts.
 export interface TicketResolutionStats {
   closedCount: number
-  // null when no closed ticket this cycle has both a createdAt and a real
+  // null when no closed ticket has both a createdAt and a real
   // lastActivityAt to measure a resolution time from.
   avgResolutionDays: number | null
   staleCount: number
+}
+
+// A team's open tickets that have outlived that team's own regression
+// window (Team.regressionBudgetDays) — the ticket SLA is implicit, tied
+// to whatever window that team already set for its regression pass,
+// rather than a separately-configured number. See computeTeamTicketSla
+// in lib/selectors.ts.
+export interface TeamTicketSlaInsight {
+  teamId: string
+  teamName: string
+  // null when the team has no regression window set — no SLA tracked.
+  windowDays: number | null
+  overdueTickets: { ticketId: string; templateName: string; daysOpen: number }[]
 }
 
 export interface CycleTrendPoint {

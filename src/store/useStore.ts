@@ -726,9 +726,16 @@ export const useStore = create<StoreState>()(
       },
 
       updateTicket: (templateId, ticketId, patch) => {
+        // A hand-set status change is itself activity on the ticket — stamp
+        // lastActivityAt so "closed just now" actually counts toward
+        // resolution-time stats instead of looking like it closed the
+        // instant it was raised (or never closed at all, if createdAt and
+        // lastActivityAt were still equal from creation).
         set((s) => ({
           templates: s.templates.map((t) =>
-            t.id === templateId ? { ...t, tickets: t.tickets.map((tk) => (tk.id === ticketId ? { ...tk, ...patch } : tk)) } : t
+            t.id === templateId
+              ? { ...t, tickets: t.tickets.map((tk) => (tk.id === ticketId ? { ...tk, ...patch, lastActivityAt: Date.now() } : tk)) }
+              : t
           ),
         }))
       },

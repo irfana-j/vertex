@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom'
 import Donut from './Donut'
 import { getGroupColor } from '../../data/constants'
-import type { DisplayStatus, GroupDashboard } from '../../types'
+import type { DisplayStatus, GroupDashboard, TeamTicketSlaInsight } from '../../types'
 
 const DAY_MS = 86400000
 
@@ -26,6 +26,10 @@ interface RollupCardProps {
   // (vs. absent) is what gates the editable control to admins.
   budgetDays?: number | null
   onChangeBudgetDays?: (days: number | null) => void
+  // Only Team cards get this — a team's open tickets that have outlived
+  // that same team's regressionBudgetDays window (see
+  // computeTeamTicketSla). Absent for a Group card, same as budgetDays.
+  ticketSla?: TeamTicketSlaInsight
 }
 
 // Shared by the Group rollup and Team rollup sections — a card with TWO
@@ -44,6 +48,7 @@ export default function RollupCard({
   emptyTemplatesLabel,
   budgetDays,
   onChangeBudgetDays,
+  ticketSla,
 }: RollupCardProps) {
   const color = getGroupColor(g.name)
   // Finished → frozen on the day it actually finished. Still going → the
@@ -138,6 +143,23 @@ export default function RollupCard({
               )}
             </div>
           )}
+        </div>
+      )}
+
+      {ticketSla && ticketSla.windowDays !== null && (
+        <div
+          className={ticketSla.overdueTickets.length > 0 ? 'cc-overdue-banner' : 'cc-sla-ok'}
+          data-tooltip={
+            ticketSla.overdueTickets.length > 0
+              ? `Open past this team's ${ticketSla.windowDays}-day window: ${ticketSla.overdueTickets
+                  .map((x) => `${x.ticketId} (${x.templateName}, ${x.daysOpen}d open)`)
+                  .join(', ')}`
+              : `No open ticket has outlived this team's ${ticketSla.windowDays}-day window.`
+          }
+        >
+          {ticketSla.overdueTickets.length > 0
+            ? `⚠ ${ticketSla.overdueTickets.length} ticket${ticketSla.overdueTickets.length === 1 ? '' : 's'} past the ${ticketSla.windowDays}-day window`
+            : `✓ Tickets within the ${ticketSla.windowDays}-day window`}
         </div>
       )}
 

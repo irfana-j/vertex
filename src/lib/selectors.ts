@@ -12,6 +12,7 @@ import type {
   RegressionStage,
   Run,
   Team,
+  TeamTicketSlaInsight,
   Template,
   TemplateMeta,
   Ticket,
@@ -588,19 +589,48 @@ export function computeNodeFailureInsights(templates: Template[], limit = 8): No
 }
 
 // How long a closed ticket actually took to close, and how many are
-// languishing — scoped to tickets raised against the active cycle (same
-// "current regression period" framing as the rest of the dashboard),
-// unlike computeNodeFailureInsights above which is deliberately all-time.
-export function computeTicketResolutionStats(templates: Template[], activeCycleId: string): TicketResolutionStats {
-  const ticketsThisCycle = templates.flatMap((t) => getTicketsForTemplate(t)).filter((tk) => tk.cycleId === activeCycleId)
-  const closed = ticketsThisCycle.filter((tk) => tk.status === 'Closed')
+// languishing — across every ticket ever raised, not just the active
+// cycle. A ticket's own lifecycle often outlives the regression cycle it
+// was raised in (a 1-day-old cycle can still have tickets from last
+// month's run still open against it), so scoping this to "this cycle
+// only" hid real, already-closed tickets from the average. Unlike
+// computeNodeFailureInsights above, that's not a difference — both are
+// deliberately all-time now.
+export function computeTicketResolutionStats(templates: Template[]): TicketResolutionStats {
+  const allTickets = templates.flatMap((t) => getTicketsForTemplate(t))
+  const closed = allTickets.filter((tk) => tk.status === 'Closed')
   const resolutionDays = closed
     .filter((tk) => tk.lastActivityAt && tk.lastActivityAt > tk.createdAt)
     .map((tk) => (tk.lastActivityAt - tk.createdAt) / day)
-  const staleCount = ticketsThisCycle.filter(isTicketStale).length
+  const staleCount = allTickets.filter(isTicketStale).length
   return {
     closedCount: closed.length,
     avgResolutionDays: resolutionDays.length ? Math.round((resolutionDays.reduce((s, d) => s + d, 0) / resolutionDays.length) * 10) / 10 : null,
     staleCount,
   }
+}
+
+// A ticket's implicit deadline is its own team's regression window — the
+// same Team.regressionBudgetDays already set on that team's dashboard
+// card, reused here rather than a second, separately-configured number.
+// A team with no window set (regressionBudgetDays === null) tracks no
+// ticket SLA either, same as it tracks no "Overdue" flag on its card.
+export function computeTeamTicketSla(templates: Template[], teams: Team[]): TeamTicketSlaInsight[] {
+  return teams.map((team) => {
+    if (team.regressionBudgetDays === null) {
+      return { teamId: team.id, teamName: team.name, windowDays: null, overdueTickets: [] }
+    }
+    const windowDays = team.regressionBudgetDays
+    const overdueTickets = templates
+      .filter((t) => t.teamId === team.id)
+      .flatMap((t) => getTicketsForTemplate(t).filter(isTicketOpen).map((tk) => ({ tk, templateName: t.symphonyTemplateName })))
+      .map(({ tk, templateName }) => ({
+        ticketId: tk.ticketId || tk.id,
+        templateName,
+        daysOpen: Math.floor((Date.now() - tk.createdAt) / day),
+      }))
+      .filter((x) => x.daysOpen > windowDays)
+      .sort((a, b) => b.daysOpen - a.daysOpen)
+    return { teamId: team.id, teamName: team.name, windowDays, overdueTickets }
+  })
 }

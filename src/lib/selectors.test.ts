@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   computeNodeFailureInsights,
+  computeTeamTicketSla,
   computeTicketResolutionStats,
   getExecutedScenarioNodeIds,
   getRegressionStage,
@@ -9,7 +10,7 @@ import {
   resolveCycleForTimestamp,
   wasExecutedInCycle,
 } from './selectors'
-import type { Cycle, FlowNode, GroupDashboard, Run, Template, Ticket } from '../types'
+import type { Cycle, FlowNode, GroupDashboard, Run, Team, Template, Ticket } from '../types'
 
 function cycle(id: string, startedAt: number, closedAt: number | null): Cycle {
   return { id, label: id, startedAt, closedAt }
@@ -293,23 +294,67 @@ function ticket(overrides: Partial<Ticket> & Pick<Ticket, 'id' | 'cycleId'>): Ti
 }
 
 describe('computeTicketResolutionStats', () => {
-  it('averages resolution days for closed tickets in the given cycle only', () => {
+  it('averages resolution days for closed tickets across every cycle, not just the active one', () => {
     const day = 86400000
     const t = template({
       tickets: [
         ticket({ id: 't1', cycleId: 'c1', status: 'Closed', createdAt: 0, lastActivityAt: 2 * day }),
         ticket({ id: 't2', cycleId: 'c1', status: 'Closed', createdAt: 0, lastActivityAt: 4 * day }),
-        ticket({ id: 't3', cycleId: 'c2', status: 'Closed', createdAt: 0, lastActivityAt: 10 * day }), // different cycle
+        ticket({ id: 't3', cycleId: 'c2', status: 'Closed', createdAt: 0, lastActivityAt: 10 * day }), // older cycle — still counted
         ticket({ id: 't4', cycleId: 'c1', status: 'Open', createdAt: 0, lastActivityAt: 0 }),
       ],
     })
-    const stats = computeTicketResolutionStats([t], 'c1')
-    expect(stats.closedCount).toBe(2)
-    expect(stats.avgResolutionDays).toBe(3)
+    const stats = computeTicketResolutionStats([t])
+    expect(stats.closedCount).toBe(3)
+    expect(stats.avgResolutionDays).toBe(5.3)
   })
 
   it('returns null avgResolutionDays when there are no closed tickets to measure', () => {
     const t = template({ tickets: [ticket({ id: 't1', cycleId: 'c1', status: 'Open' })] })
-    expect(computeTicketResolutionStats([t], 'c1').avgResolutionDays).toBe(null)
+    expect(computeTicketResolutionStats([t]).avgResolutionDays).toBe(null)
+  })
+})
+
+describe('computeTeamTicketSla', () => {
+  function team(overrides: Partial<Team> = {}): Team {
+    return { id: 'team-1', name: 'Cloud', regressionBudgetDays: null, ...overrides }
+  }
+
+  it('flags an open ticket older than its own team\'s regression window', () => {
+    const day = 86400000
+    const t = template({
+      teamId: 'team-1',
+      tickets: [
+        ticket({ id: 't1', cycleId: 'c1', status: 'Open', createdAt: 0 }),
+        ticket({ id: 't2', cycleId: 'c1', status: 'Open', createdAt: Date.now() - 1 * day }), // within window
+      ],
+    })
+    const [insight] = computeTeamTicketSla([t], [team({ regressionBudgetDays: 15 })])
+    expect(insight.windowDays).toBe(15)
+    expect(insight.overdueTickets.map((x) => x.ticketId)).toEqual(['T-1'])
+  })
+
+  it('tracks no SLA for a team with no regression window set', () => {
+    const t = template({ teamId: 'team-1', tickets: [ticket({ id: 't1', cycleId: 'c1', status: 'Open', createdAt: 0 })] })
+    const [insight] = computeTeamTicketSla([t], [team({ regressionBudgetDays: null })])
+    expect(insight.windowDays).toBe(null)
+    expect(insight.overdueTickets).toEqual([])
+  })
+
+  it('ignores tickets belonging to a different team', () => {
+    const day = 86400000
+    const t = template({ teamId: 'team-2', tickets: [ticket({ id: 't1', cycleId: 'c1', status: 'Open', createdAt: Date.now() - 30 * day })] })
+    const [insight] = computeTeamTicketSla([t], [team({ id: 'team-1', regressionBudgetDays: 5 })])
+    expect(insight.overdueTickets).toEqual([])
+  })
+
+  it('does not count a closed ticket as overdue', () => {
+    const day = 86400000
+    const t = template({
+      teamId: 'team-1',
+      tickets: [ticket({ id: 't1', cycleId: 'c1', status: 'Closed', createdAt: Date.now() - 30 * day })],
+    })
+    const [insight] = computeTeamTicketSla([t], [team({ regressionBudgetDays: 5 })])
+    expect(insight.overdueTickets).toEqual([])
   })
 })

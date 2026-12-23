@@ -1110,7 +1110,7 @@ textarea.ctrl { resize: vertical; min-height: 56px; }
 /* Catchy custom tooltip — any element can opt in with `data-tooltip`
    instead of a bare `title`, which only gets the browser's own plain,
    delayed, unstyled tooltip. */
-[data-tooltip] { position: relative; cursor: help; }
+[data-tooltip] { position: relative; }
 [data-tooltip]::after {
   content: attr(data-tooltip);
   position: absolute;
@@ -1341,6 +1341,15 @@ textarea.ctrl { resize: vertical; min-height: 56px; }
   color: var(--critical);
   background: var(--critical-soft);
   border: 1px solid color-mix(in srgb, var(--critical) 35%, transparent);
+  border-radius: 8px;
+  padding: 6px 10px;
+  margin-top: -2px;
+}
+.cc-sla-ok {
+  font: 700 11.5px 'Manrope', sans-serif;
+  color: var(--success);
+  background: var(--success-soft);
+  border: 1px solid color-mix(in srgb, var(--success) 35%, transparent);
   border-radius: 8px;
   padding: 6px 10px;
   margin-top: -2px;
