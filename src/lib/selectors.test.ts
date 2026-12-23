@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest'
 import {
   computeNodeFailureInsights,
   computeTeamTicketSla,
+  computeTicketPickupStats,
   computeTicketResolutionStats,
+  computeTicketsByAssignee,
   getExecutedScenarioNodeIds,
   getRegressionStage,
   getStatus,
@@ -356,5 +358,56 @@ describe('computeTeamTicketSla', () => {
     })
     const [insight] = computeTeamTicketSla([t], [team({ regressionBudgetDays: 5 })])
     expect(insight.overdueTickets).toEqual([])
+  })
+})
+
+describe('computeTicketsByAssignee', () => {
+  it('groups open tickets by assignee, ranked by count', () => {
+    const t = template({
+      tickets: [
+        ticket({ id: 't1', cycleId: 'c1', status: 'Open', assignee: 'A. Krishnan' }),
+        ticket({ id: 't2', cycleId: 'c1', status: 'Open', assignee: 'A. Krishnan' }),
+        ticket({ id: 't3', cycleId: 'c1', status: 'Open', assignee: 'R. Menon' }),
+        ticket({ id: 't4', cycleId: 'c1', status: 'Closed', assignee: 'R. Menon' }), // closed — excluded
+      ],
+    })
+    const workload = computeTicketsByAssignee([t])
+    expect(workload.map((w) => [w.assignee, w.openCount])).toEqual([
+      ['A. Krishnan', 2],
+      ['R. Menon', 1],
+    ])
+  })
+
+  it('buckets an unassigned open ticket under "Unassigned"', () => {
+    const t = template({ tickets: [ticket({ id: 't1', cycleId: 'c1', status: 'Open', assignee: '' })] })
+    const [entry] = computeTicketsByAssignee([t])
+    expect(entry.assignee).toBe('Unassigned')
+    expect(entry.openCount).toBe(1)
+  })
+})
+
+describe('computeTicketPickupStats', () => {
+  it('averages days from createdAt to assignedAt for tickets that have one', () => {
+    const day = 86400000
+    const t = template({
+      tickets: [
+        ticket({ id: 't1', cycleId: 'c1', createdAt: 0, assignedAt: 2 * day }),
+        ticket({ id: 't2', cycleId: 'c1', createdAt: 0, assignedAt: 4 * day }),
+        ticket({ id: 't3', cycleId: 'c1', createdAt: 0 }), // never picked up — excluded from the average
+      ],
+    })
+    const stats = computeTicketPickupStats([t])
+    expect(stats.avgPickupDays).toBe(3)
+  })
+
+  it('counts open tickets with no assignee as unpicked', () => {
+    const t = template({
+      tickets: [
+        ticket({ id: 't1', cycleId: 'c1', status: 'Open', assignee: '' }),
+        ticket({ id: 't2', cycleId: 'c1', status: 'Open', assignee: 'A. Krishnan' }),
+        ticket({ id: 't3', cycleId: 'c1', status: 'Closed', assignee: '' }), // closed — not "unpicked" in any actionable sense
+      ],
+    })
+    expect(computeTicketPickupStats([t]).unpickedCount).toBe(1)
   })
 })

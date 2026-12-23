@@ -1401,6 +1401,17 @@ tbody tr:hover { background: var(--surface-2); }
 .tcard-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .tcard-id { font: 800 13.5px 'Manrope', sans-serif; color: var(--primary-dark); text-decoration: none; }
 .tcard-id:hover { text-decoration: underline; }
+.tcard-assignee {
+  font: 700 11px 'Inter', sans-serif;
+  color: var(--text-muted);
+  background: var(--surface-2);
+  border-radius: 999px;
+  padding: 2px 8px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 140px;
+}
 .sev { font-size: 10.5px; font-weight: 700; padding: 2px 7px; border-radius: 6px; }
 .sev.high { color: var(--critical); background: var(--critical-soft); }
 .sev.medium { color: var(--warning); background: var(--warning-soft); }

@@ -156,9 +156,24 @@ export async function forwardGetWorkItem(req: Request, res: Response): Promise<v
 // Azure DevOps renders System.Description as HTML, not plain text — a raw
 // failure log with no escaping would both break on any `<`/`&` in it and
 // collapse every newline into a single run-on line.
+function escapeHtml(text: string): string {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+}
+
 function logToHtml(text: string): string {
-  const escaped = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-  return `<pre>${escaped.replace(/\n/g, '<br/>')}</pre>`
+  return `<pre>${escapeHtml(text).replace(/\n/g, '<br/>')}</pre>`
+}
+
+// Team/Group/Requestor as a compact, bold-labeled line above the raw log —
+// kept out of the same <pre> block as the log itself (and out of
+// `description`'s plain-text newlines) so the board renders them as one
+// clean metadata row, not as more lines of "preformatted text" indistinguishable
+// from the log that follows.
+function metaToHtml(meta: { team: string; group: string; requestor: string }): string {
+  const team = escapeHtml(meta.team)
+  const group = escapeHtml(meta.group)
+  const requestor = escapeHtml(meta.requestor)
+  return `<div><b>Team:</b> ${team} &nbsp;|&nbsp; <b>Group:</b> ${group} &nbsp;|&nbsp; <b>Requestor:</b> ${requestor}</div><hr/>`
 }
 
 // Creates a brand-new work item on the board — unlike forwardGetWorkItem /
@@ -174,6 +189,10 @@ export async function forwardCreateWorkItem(req: Request, res: Response): Promis
   }
   const title = String(req.body?.title ?? '').trim()
   const description = String(req.body?.description ?? '')
+  const rawMeta = req.body?.meta as { team?: unknown; group?: unknown; requestor?: unknown } | undefined
+  const meta = rawMeta
+    ? { team: String(rawMeta.team ?? 'Unassigned'), group: String(rawMeta.group ?? 'Ungrouped'), requestor: String(rawMeta.requestor ?? 'Unknown') }
+    : null
   // Set when the client already uploaded a failure-report document (see
   // forwardUploadAttachment below) — linked onto the work item at creation
   // time via an AttachedFile relation, so the ticket shows up with its
@@ -205,7 +224,7 @@ export async function forwardCreateWorkItem(req: Request, res: Response): Promis
           headers: { Authorization: authHeader(config.personalAccessToken), 'Content-Type': 'application/json-patch+json' },
           body: JSON.stringify([
             { op: 'add', path: '/fields/System.Title', value: title },
-            { op: 'add', path: '/fields/System.Description', value: logToHtml(description) },
+            { op: 'add', path: '/fields/System.Description', value: `${meta ? metaToHtml(meta) : ''}${logToHtml(description)}` },
             ...(attachmentUrl
               ? [{ op: 'add', path: '/relations/-', value: { rel: 'AttachedFile', url: attachmentUrl, attributes: { comment: attachmentName } } }]
               : []),

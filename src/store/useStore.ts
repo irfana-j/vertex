@@ -5,7 +5,7 @@ import { createNode, createEdge } from '../lib/nodeFactory'
 import { autoLayout } from '../lib/layout'
 import { getSymphonyTemplate, listJobsForTemplate, getJobDetail } from '../lib/symphonyConnector'
 import { envHeader } from '../lib/env'
-import { resolveCycleForTimestamp, getTemplateGroup } from '../lib/selectors'
+import { resolveCycleForTimestamp, getTemplateRegressionGroups } from '../lib/selectors'
 import { useAuthStore } from './useAuthStore'
 import { createAzureDevOpsWorkItem, getTicketStatus, postFollowUpComment, ticketUrl, uploadAzureDevOpsAttachment } from '../lib/devopsConnector'
 import { createSeedData } from './seed'
@@ -648,7 +648,7 @@ export const useStore = create<StoreState>()(
         const node = template?.nodes.find((n) => n.id === input.nodeId) ?? null
         const nodeResult = raisedFromRun && input.nodeId ? raisedFromRun.results[input.nodeId] : undefined
         const team = template?.teamId ? (get().teams.find((tm) => tm.id === template.teamId) ?? null) : null
-        const groupName = template ? getTemplateGroup(template) : 'Unknown'
+        const groupName = template ? getTemplateRegressionGroups(get().groups, template.id) : 'Ungrouped'
         // Whoever has the "Raise ticket" button clicked — for an SSO login
         // this is already the real email (see server/src/auth.ts's
         // loginViaSso); a local account's username may not be, there's no
@@ -656,12 +656,13 @@ export const useStore = create<StoreState>()(
         const requestor = useAuthStore.getState().username || 'Unknown'
 
         // Every ticket raised from a node failure carries which team owns
-        // the template it came from, right in the title and description —
-        // "[Cloud] ..." / "Team: Cloud" — so triage doesn't need this app
-        // open just to route the ticket to the right team or know who
-        // raised it.
+        // the template it came from, right in the title — "[Cloud] ..." —
+        // so triage doesn't need this app open just to route the ticket to
+        // the right team. Team/Group/Requestor themselves are sent as their
+        // own fields (see meta below), not folded into the description
+        // text, so the board can render them distinctly from the raw log.
         const title = team ? `[${team.name}] ${input.title}` : input.title
-        const description = `Group: ${groupName}\nTeam: ${team?.name ?? 'Unassigned'}\nRequestor: ${requestor}\n\n${input.description}`
+        const meta = { team: team?.name ?? 'Unassigned', group: groupName, requestor }
 
         // Best-effort: a failed PDF build or upload shouldn't block raising
         // the ticket itself — the node's log is already in the description
@@ -694,7 +695,7 @@ export const useStore = create<StoreState>()(
           // Raise the ticket without the attachment — see comment above.
         }
 
-        const created = await createAzureDevOpsWorkItem(organization, title, description, attachment)
+        const created = await createAzureDevOpsWorkItem(organization, title, input.description, meta, attachment)
         const newId = uid('ticket')
         set((s) => ({
           templates: s.templates.map((t) => {
@@ -758,19 +759,24 @@ export const useStore = create<StoreState>()(
             t.id === templateId
               ? {
                   ...t,
-                  tickets: t.tickets.map((tk) =>
-                    tk.id === ticketId
-                      ? {
-                          ...tk,
-                          status: board.status,
-                          boardState: board.boardState,
-                          assignee: board.assignee || tk.assignee,
-                          summary: board.summary || tk.summary,
-                          lastActivityAt: board.lastActivityAt,
-                          url: board.url,
-                        }
-                      : tk
-                  ),
+                  tickets: t.tickets.map((tk) => {
+                    if (tk.id !== ticketId) return tk
+                    const assignee = board.assignee || tk.assignee
+                    return {
+                      ...tk,
+                      status: board.status,
+                      boardState: board.boardState,
+                      assignee,
+                      // First moment this ticket had a real assignee — stamped
+                      // once, on whichever sync first sees one, so "time to
+                      // pick up" has a real start point without needing a
+                      // dedicated endpoint for board-side assignment.
+                      assignedAt: !tk.assignedAt && assignee ? Date.now() : tk.assignedAt,
+                      summary: board.summary || tk.summary,
+                      lastActivityAt: board.lastActivityAt,
+                      url: board.url,
+                    }
+                  }),
                 }
               : t
           ),

@@ -73,8 +73,8 @@ export function buildFailureReportPdf(input: FailureReportInput): Blob {
     y += Math.max(16, lines.length * 13)
   }
 
-  field('Group:', input.groupName || 'Unknown')
   field('Team:', input.teamName || 'Unassigned')
+  field('Group:', input.groupName || 'Ungrouped')
   field('Requestor:', input.requestor || 'Unknown')
   field('Template:', `${input.templateName}${input.symphonyTemplateId ? ` (${input.symphonyTemplateId})` : ''}`)
   field('Job / Run ID:', input.jobId !== null && input.jobId !== undefined ? String(input.jobId) : 'N/A')

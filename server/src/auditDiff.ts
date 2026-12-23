@@ -2,21 +2,34 @@
 // events — called once per successful PUT /api/state (see index.ts).
 //
 // Deliberately narrow: only structural/configuration changes are audited
-// (teams, groups, which team a template belongs to, cycle lifecycle). Run
-// history, node results, lastSyncedAt and ticket fields are NOT diffed here
-// — every set() in the client store fires its own PUT /api/state (including
-// the 10-minute background auto-sync), so diffing anything that changes on
-// a routine sync would flood the audit log with noise instead of surfacing
-// the handful of admin/governance actions an audit trail actually exists
-// for. Ticket creation/follow-up are logged separately, at the Azure DevOps
-// routes themselves (see azureDevOps.ts via index.ts) — they're real
-// actions with their own API call, not something this diff would catch
-// reliably anyway (a raised ticket's fields arrive already-formed).
+// (teams, groups, which team a template belongs to, cycle lifecycle), plus
+// a ticket's status/assignee (see below). Run history, node results and
+// lastSyncedAt are NOT diffed here — every set() in the client store fires
+// its own PUT /api/state (including the 10-minute background auto-sync of
+// Symphony data), so diffing anything that changes on a routine poll would
+// flood the audit log with noise instead of surfacing the handful of
+// admin/governance actions an audit trail actually exists for. Tickets
+// don't have that problem: nothing polls a ticket's board state on a
+// timer in this app — status only changes by hand (the status dropdown)
+// or when someone clicks "Sync [all] from board" — so diffing status and
+// assignee is safe and catches both without needing its own dedicated
+// route. Ticket creation/follow-up are logged separately, at the Azure
+// DevOps routes themselves (see azureDevOps.ts via index.ts) — they're
+// real actions with their own API call, not something this diff would
+// catch reliably anyway (a raised ticket's fields arrive already-formed).
 
+interface MinimalTicket {
+  id: string
+  ticketId?: string
+  status?: string
+  assignee?: string
+  [key: string]: unknown
+}
 interface MinimalTemplate {
   id: string
   symphonyTemplateName?: string
   teamId?: string | null
+  tickets?: MinimalTicket[]
   [key: string]: unknown
 }
 interface MinimalTeam {
@@ -178,6 +191,38 @@ export function diffStateForAudit(current: MinimalState, next: MinimalState): Au
         teamIds: [prevTeamId, nextTeamId].filter((id): id is string => Boolean(id)),
         details: `${teamName(prevTeamId)} → ${teamName(nextTeamId)}`,
       })
+    }
+
+    // Diff this template's own tickets — skip one missing from `prev`
+    // entirely; that's a brand-new ticket, already logged as ticket_raise
+    // at the Azure DevOps route itself, not something to double-log here.
+    const prevTicketsById = new Map((prev.tickets || []).map((tk) => [tk.id, tk]))
+    for (const tk of t.tickets || []) {
+      const prevTicket = prevTicketsById.get(tk.id)
+      if (!prevTicket) continue
+      const label = tk.ticketId || tk.id
+      if (prevTicket.status !== tk.status) {
+        events.push({
+          action: 'ticket_status_change',
+          targetType: 'ticket',
+          targetId: tk.id,
+          targetLabel: label,
+          teamIds: t.teamId ? [t.teamId] : [],
+          details: `${prevTicket.status ?? 'Open'} → ${tk.status}`,
+        })
+      }
+      const prevAssignee = prevTicket.assignee || ''
+      const nextAssignee = tk.assignee || ''
+      if (prevAssignee !== nextAssignee && nextAssignee) {
+        events.push({
+          action: 'ticket_assignee_change',
+          targetType: 'ticket',
+          targetId: tk.id,
+          targetLabel: label,
+          teamIds: t.teamId ? [t.teamId] : [],
+          details: prevAssignee ? `${prevAssignee} → ${nextAssignee}` : `Picked up by ${nextAssignee}`,
+        })
+      }
     }
   }
 

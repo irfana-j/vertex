@@ -16,8 +16,10 @@ import type {
   Template,
   TemplateMeta,
   Ticket,
+  TicketPickupStats,
   TicketResolutionStats,
   TicketWithTemplate,
+  TicketWorkloadEntry,
 } from '../types'
 
 const STALE_DAYS = 5
@@ -36,9 +38,24 @@ export function getScenarioNodes(template: Template): FlowNode[] {
   return template.nodes.filter((n) => n.data?.isScenario)
 }
 
-// Grouping (cloud, or a project) is Symphony's call, not inferred here.
+// Grouping (cloud, or a project) is Symphony's call, not inferred here. Only
+// used for in-app display (GlobalSearch, etc.) — NOT for a ticket's "Group:"
+// field, since Symphony itself often has no real value here and reports it
+// back as the literal string "Unknown", which isn't actionable for triage.
+// See getTemplateRegressionGroups below for the group a ticket should show.
 export function getTemplateGroup(template: Template): string {
   return template.symphonyGroup || 'Ungrouped'
+}
+
+// Which of THIS app's own Regression Groups (the ones managed on the Teams
+// & Groups page, same ones the Dashboard's "Group rollup" cards show) a
+// template belongs to — unlike symphonyGroup above, this is something a
+// team actually controls and keeps accurate, so it's what a raised
+// ticket's "Group:" field should show. A template can sit in more than one
+// group; join every match rather than picking just one.
+export function getTemplateRegressionGroups(groups: RegressionGroup[], templateId: string): string {
+  const names = groups.filter((g) => g.templateIds.includes(templateId)).map((g) => g.name)
+  return names.length ? names.join(', ') : 'Ungrouped'
 }
 
 export function getTemplateMeta(template: Template): TemplateMeta {
@@ -633,4 +650,35 @@ export function computeTeamTicketSla(templates: Template[], teams: Team[]): Team
       .sort((a, b) => b.daysOpen - a.daysOpen)
     return { teamId: team.id, teamName: team.name, windowDays, overdueTickets }
   })
+}
+
+// Who's actually sitting on the most open work right now — grouped by
+// assignee (an empty one buckets into "Unassigned") so it's visible at a
+// glance without asking around who owns what.
+export function computeTicketsByAssignee(templates: Template[]): TicketWorkloadEntry[] {
+  const open = templates.flatMap((t) => getTicketsForTemplate(t).filter(isTicketOpen).map((tk) => ({ tk, templateName: t.symphonyTemplateName })))
+  const byAssignee = new Map<string, TicketWorkloadEntry>()
+  for (const { tk, templateName } of open) {
+    const assignee = tk.assignee || 'Unassigned'
+    const existing = byAssignee.get(assignee) ?? { assignee, openCount: 0, tickets: [] }
+    existing.openCount += 1
+    existing.tickets.push({ ticketId: tk.ticketId || tk.id, templateName })
+    byAssignee.set(assignee, existing)
+  }
+  return [...byAssignee.values()].sort((a, b) => b.openCount - a.openCount)
+}
+
+// How long a ticket sits with no owner before someone actually picks it up
+// — a separate clock from "time to close" (computeTicketResolutionStats
+// above), since a ticket that's fast to fix once assigned but slow to even
+// get looked at needs a different conversation than a slow fix.
+export function computeTicketPickupStats(templates: Template[]): TicketPickupStats {
+  const allTickets = templates.flatMap((t) => getTicketsForTemplate(t))
+  const pickedUp = allTickets.filter((tk) => tk.assignedAt && tk.assignedAt > tk.createdAt)
+  const pickupDays = pickedUp.map((tk) => (tk.assignedAt! - tk.createdAt) / day)
+  const unpickedCount = allTickets.filter((tk) => isTicketOpen(tk) && !tk.assignee).length
+  return {
+    avgPickupDays: pickupDays.length ? Math.round((pickupDays.reduce((s, d) => s + d, 0) / pickupDays.length) * 10) / 10 : null,
+    unpickedCount,
+  }
 }

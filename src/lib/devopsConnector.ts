@@ -156,6 +156,11 @@ export async function createAzureDevOpsWorkItem(
   organization: string,
   title: string,
   description: string,
+  // Team/Group/Requestor — sent as their own fields rather than folded
+  // into `description`, so the server can render them as a distinct,
+  // clearly-labeled block instead of plain lines inside the same <pre> as
+  // the raw failure log (see logToHtml in server/src/azureDevOps.ts).
+  meta: { team: string; group: string; requestor: string },
   attachment?: { url: string; name: string }
 ): Promise<CreatedWorkItem> {
   const res = await fetch(`/api/azuredevops/${encodeURIComponent(organization)}/workitems`, {
@@ -165,6 +170,7 @@ export async function createAzureDevOpsWorkItem(
     body: JSON.stringify({
       title,
       description,
+      meta,
       ...(attachment ? { attachmentUrl: attachment.url, attachmentName: attachment.name } : {}),
     }),
   })

@@ -97,6 +97,12 @@ export interface Ticket {
   lastActivityAt: number
   createdAt: number
   lastFollowUpAt?: number
+  // First time this ticket's assignee went from empty to a real name, per
+  // syncTicketFromBoard — undefined until a board sync actually sees one.
+  // Powers "time to pick up" (computeTicketPickupStats), separate from
+  // "time to close" since a ticket can sit unassigned for a while before
+  // anyone even starts looking at it.
+  assignedAt?: number
 }
 
 // What TicketForm.onSubmit hands to the store's logTicket action — just
@@ -438,6 +444,22 @@ export interface TeamTicketSlaInsight {
   // null when the team has no regression window set — no SLA tracked.
   windowDays: number | null
   overdueTickets: { ticketId: string; templateName: string; daysOpen: number }[]
+}
+
+// One assignee's current open-ticket workload. See computeTicketsByAssignee
+// in lib/selectors.ts.
+export interface TicketWorkloadEntry {
+  assignee: string
+  openCount: number
+  tickets: { ticketId: string; templateName: string }[]
+}
+
+// See computeTicketPickupStats in lib/selectors.ts.
+export interface TicketPickupStats {
+  // null when no ticket has a real assignedAt yet to measure from.
+  avgPickupDays: number | null
+  // Open tickets with no assignee at all right now.
+  unpickedCount: number
 }
 
 export interface CycleTrendPoint {

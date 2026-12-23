@@ -9,7 +9,9 @@ import {
   computeCycleTrend,
   computeNodeFailureInsights,
   computeTeamTicketSla,
+  computeTicketPickupStats,
   computeTicketResolutionStats,
+  computeTicketsByAssignee,
   getRegressionStage,
   isTicketOpen,
   isTicketStale,
@@ -165,6 +167,8 @@ export default function DashboardPage() {
   const nodeInsights = computeNodeFailureInsights(templates)
   const ticketStats = computeTicketResolutionStats(templates)
   const teamTicketSla = computeTeamTicketSla(templates, teams)
+  const ticketWorkload = computeTicketsByAssignee(templates)
+  const pickupStats = computeTicketPickupStats(templates)
   const [expandedGroupId, setExpandedGroupId] = useState<string | null>(null)
   const [expandedTeamId, setExpandedTeamId] = useState<string | null>(null)
   const cycleTrend = computeCycleTrend(templates, cycles)
@@ -604,7 +608,19 @@ export default function DashboardPage() {
           <div className="card panel">
             <h3>Tickets: time to close</h3>
             <p className="p-sub">Across every cycle — raised against a template's own run, resolved on the board.</p>
-            <div className="overview-kpis" style={{ gridTemplateColumns: 'repeat(2, 1fr)', marginTop: 10 }}>
+            <div className="overview-kpis" style={{ gridTemplateColumns: 'repeat(3, 1fr)', marginTop: 10 }}>
+              <div
+                className="card kpi accent-info"
+                data-tooltip={
+                  pickupStats.avgPickupDays !== null
+                    ? `Averaging ${pickupStats.avgPickupDays} day${pickupStats.avgPickupDays === 1 ? '' : 's'} from raised to someone picking it up.${pickupStats.unpickedCount ? ` ${pickupStats.unpickedCount} open ticket${pickupStats.unpickedCount === 1 ? '' : 's'} still unassigned.` : ''}`
+                    : `No ticket has been picked up yet.${pickupStats.unpickedCount ? ` ${pickupStats.unpickedCount} open ticket${pickupStats.unpickedCount === 1 ? '' : 's'} still unassigned.` : ''}`
+                }
+              >
+                <div className="label">Avg. days to pick up</div>
+                <div className="value">{pickupStats.avgPickupDays ?? '—'}</div>
+                <div className="foot">{pickupStats.unpickedCount} unassigned right now</div>
+              </div>
               <div
                 className="card kpi accent-success"
                 data-tooltip={
@@ -631,6 +647,30 @@ export default function DashboardPage() {
               </div>
             </div>
           </div>
+        </div>
+        <div className="card panel" style={{ marginTop: 16 }}>
+          <h3>Open tickets by assignee</h3>
+          <p className="p-sub">Who's actually sitting on the most unresolved work right now — across every team.</p>
+          {ticketWorkload.length === 0 ? (
+            <div className="empty-state">No open tickets right now.</div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 10 }}>
+              {ticketWorkload.map((w) => (
+                <div
+                  key={w.assignee}
+                  data-tooltip={w.tickets.map((t) => `${t.ticketId} (${t.templateName})`).join(', ')}
+                  style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, fontSize: 12.5, padding: '6px 0', borderBottom: '1px solid var(--border)' }}
+                >
+                  <span>
+                    <b>{w.assignee}</b>
+                  </span>
+                  <span style={{ color: w.assignee === 'Unassigned' ? 'var(--critical)' : 'var(--text-muted)', fontWeight: 700, whiteSpace: 'nowrap' }}>
+                    {w.openCount} open
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
         <div className="card panel" style={{ marginTop: 16 }}>
           <h3>Most frequently failing nodes</h3>
@@ -844,9 +884,14 @@ export default function DashboardPage() {
               return (
                 <div className="tcard" key={t.id}>
                   <div className="tcard-top">
-                    <a className="tcard-id" href={t.url} target="_blank" rel="noreferrer">
-                      {t.ticketId || 'Unlinked'} ↗
-                    </a>
+                    <span style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                      <a className="tcard-id" href={t.url} target="_blank" rel="noreferrer">
+                        {t.ticketId || 'Unlinked'} ↗
+                      </a>
+                      <span className="tcard-assignee" data-tooltip={t.assignee ? `Picked up by ${t.assignee}` : 'No one has picked this up yet'}>
+                        👤 {t.assignee || 'Unassigned'}
+                      </span>
+                    </span>
                     <span className={`sev ${sevClass(t.severity)}`}>{t.severity}</span>
                   </div>
                   <div className="ttitle">
@@ -858,7 +903,7 @@ export default function DashboardPage() {
                   <div className="tmeta">
                     {t.summary || 'No summary yet'}
                     <br />
-                    {t.system} · {t.assignee || 'Unassigned'} · {days === null ? 'no activity yet' : `updated ${days}d ago`}
+                    {t.system} · {days === null ? 'no activity yet' : `updated ${days}d ago`}
                   </div>
                   <div className="tcard-bottom">
                     {canSyncFromBoard(t) ? (

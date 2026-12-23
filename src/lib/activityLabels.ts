@@ -28,6 +28,8 @@ export const ACTION_LABELS: Record<string, string> = {
   cycle_start: 'Started a new regression cycle',
   ticket_raise: 'Raised a ticket',
   ticket_comment: 'Posted a follow-up comment',
+  ticket_status_change: 'Changed ticket status',
+  ticket_assignee_change: 'Ticket picked up',
 }
 
 export function actionLabel(action: string): string {
@@ -43,7 +45,7 @@ export const ACTION_GROUPS: { label: string; actions: string[] }[] = [
   { label: 'Groups', actions: ['group_create', 'group_delete', 'group_rename', 'group_membership_change'] },
   { label: 'Templates', actions: ['template_track', 'template_untrack', 'template_reassign_team'] },
   { label: 'Cycles', actions: ['cycle_start'] },
-  { label: 'Tickets', actions: ['ticket_raise', 'ticket_comment'] },
+  { label: 'Tickets', actions: ['ticket_raise', 'ticket_comment', 'ticket_status_change', 'ticket_assignee_change'] },
 ]
 
 export function envLabel(env: AuditLogEntry['env']): string | null {
