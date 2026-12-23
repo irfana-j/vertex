@@ -5,7 +5,8 @@ import { createNode, createEdge } from '../lib/nodeFactory'
 import { autoLayout } from '../lib/layout'
 import { getSymphonyTemplate, listJobsForTemplate, getJobDetail } from '../lib/symphonyConnector'
 import { envHeader } from '../lib/env'
-import { resolveCycleForTimestamp } from '../lib/selectors'
+import { resolveCycleForTimestamp, getTemplateGroup } from '../lib/selectors'
+import { useAuthStore } from './useAuthStore'
 import { createAzureDevOpsWorkItem, getTicketStatus, postFollowUpComment, ticketUrl, uploadAzureDevOpsAttachment } from '../lib/devopsConnector'
 import { createSeedData } from './seed'
 import type {
@@ -647,13 +648,20 @@ export const useStore = create<StoreState>()(
         const node = template?.nodes.find((n) => n.id === input.nodeId) ?? null
         const nodeResult = raisedFromRun && input.nodeId ? raisedFromRun.results[input.nodeId] : undefined
         const team = template?.teamId ? (get().teams.find((tm) => tm.id === template.teamId) ?? null) : null
+        const groupName = template ? getTemplateGroup(template) : 'Unknown'
+        // Whoever has the "Raise ticket" button clicked — for an SSO login
+        // this is already the real email (see server/src/auth.ts's
+        // loginViaSso); a local account's username may not be, there's no
+        // separate email field for those today.
+        const requestor = useAuthStore.getState().username || 'Unknown'
 
         // Every ticket raised from a node failure carries which team owns
         // the template it came from, right in the title and description —
         // "[Cloud] ..." / "Team: Cloud" — so triage doesn't need this app
-        // open just to route the ticket to the right team.
+        // open just to route the ticket to the right team or know who
+        // raised it.
         const title = team ? `[${team.name}] ${input.title}` : input.title
-        const description = `Team: ${team?.name ?? 'Unassigned'}\n\n${input.description}`
+        const description = `Group: ${groupName}\nTeam: ${team?.name ?? 'Unassigned'}\nRequestor: ${requestor}\n\n${input.description}`
 
         // Best-effort: a failed PDF build or upload shouldn't block raising
         // the ticket itself — the node's log is already in the description
@@ -666,6 +674,8 @@ export const useStore = create<StoreState>()(
           const { buildFailureReportPdf } = await import('../lib/ticketReport')
           const pdf = buildFailureReportPdf({
             teamName: team?.name ?? null,
+            groupName,
+            requestor,
             templateName: template?.symphonyTemplateName ?? '',
             symphonyTemplateId: template?.symphonyTemplateId ?? '',
             jobId: input.runId,

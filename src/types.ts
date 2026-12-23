@@ -358,6 +358,10 @@ export interface GroupDashboardTemplateRow {
   testedNodes: number
   pct: number
   status: DisplayStatus
+  // Same wasExecutedInCycle() check that feeds the parent GroupDashboard's
+  // own templatesRunCount — kept per-template here so the UI can name which
+  // specific templates are the reason a team is overdue, not just a count.
+  executedThisCycle: boolean
 }
 
 export interface GroupDashboard {
@@ -392,6 +396,35 @@ export interface GroupDashboard {
   // flag. Always false once finishedAt is set, or when no budget is set.
   isOverdue: boolean
   templates: GroupDashboardTemplateRow[]
+}
+
+// ---- "stage by stage insights" (Dashboard's Insights section) ----
+
+// Derived purely from a GroupDashboard's own fields (see
+// getRegressionStage in lib/selectors.ts) — not a new computation, just a
+// human-facing label for an already-known combination of them.
+export type RegressionStage = 'Not started' | 'In progress' | 'Blocked' | 'Finished'
+
+// One scenario node, aggregated across a template's ENTIRE run history (not
+// just the active cycle) — a historical "which step tends to break" lens,
+// deliberately a different scope from the rest of the cycle-scoped
+// dashboard. See computeNodeFailureInsights in lib/selectors.ts.
+export interface NodeFailureInsight {
+  templateId: string
+  templateName: string
+  nodeId: string
+  nodeLabel: string
+  failCount: number
+  runCount: number
+}
+
+// See computeTicketResolutionStats in lib/selectors.ts.
+export interface TicketResolutionStats {
+  closedCount: number
+  // null when no closed ticket this cycle has both a createdAt and a real
+  // lastActivityAt to measure a resolution time from.
+  avgResolutionDays: number | null
+  staleCount: number
 }
 
 export interface CycleTrendPoint {

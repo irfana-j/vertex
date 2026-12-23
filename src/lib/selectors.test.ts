@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import {
+  computeNodeFailureInsights,
+  computeTicketResolutionStats,
   getExecutedScenarioNodeIds,
+  getRegressionStage,
   getStatus,
   isFlaky,
   resolveCycleForTimestamp,
   wasExecutedInCycle,
 } from './selectors'
-import type { Cycle, FlowNode, Run, Template } from '../types'
+import type { Cycle, FlowNode, GroupDashboard, Run, Template, Ticket } from '../types'
 
 function cycle(id: string, startedAt: number, closedAt: number | null): Cycle {
   return { id, label: id, startedAt, closedAt }
@@ -18,6 +21,10 @@ function scenarioNode(id: string): FlowNode {
 
 function configNode(id: string): FlowNode {
   return { id, type: 'config', data: { label: id, isScenario: false } }
+}
+
+function regressionInfoNode(): FlowNode {
+  return { id: 'info', type: 'regressionInfo', data: { label: 'Info', enabled: true, labels: ['Regression'] } }
 }
 
 function run(overrides: Partial<Run> & Pick<Run, 'id' | 'timestamp' | 'cycleId'>): Run {
@@ -191,5 +198,118 @@ describe('isFlaky', () => {
       ],
     })
     expect(isFlaky(t)).toBe(false)
+  })
+})
+
+function groupDashboard(overrides: Partial<GroupDashboard> = {}): GroupDashboard {
+  return {
+    id: 'g1',
+    name: 'Group 1',
+    templateCount: 2,
+    totalNodes: 2,
+    testedNodes: 0,
+    passNodes: 0,
+    failNodes: 0,
+    pct: 0,
+    templatesRunCount: 0,
+    templatesRunPct: 0,
+    finishedAt: null,
+    isOverdue: false,
+    templates: [],
+    ...overrides,
+  }
+}
+
+describe('getRegressionStage', () => {
+  it('is Finished once finishedAt is set, regardless of isOverdue', () => {
+    expect(getRegressionStage(groupDashboard({ finishedAt: 1000, isOverdue: true }))).toBe('Finished')
+  })
+
+  it('is Blocked when overdue and not finished', () => {
+    expect(getRegressionStage(groupDashboard({ isOverdue: true }))).toBe('Blocked')
+  })
+
+  it('is Not started when nothing has run yet', () => {
+    expect(getRegressionStage(groupDashboard({ templatesRunCount: 0 }))).toBe('Not started')
+  })
+
+  it('is In progress once something has run but it is not overdue or finished', () => {
+    expect(getRegressionStage(groupDashboard({ templatesRunCount: 1, templateCount: 3 }))).toBe('In progress')
+  })
+})
+
+describe('computeNodeFailureInsights', () => {
+  it('ranks nodes by fail count across the whole run history, not just the active cycle', () => {
+    const t = template({
+      nodes: [regressionInfoNode(), scenarioNode('s1'), scenarioNode('s2')],
+      runHistory: [
+        run({ id: 'r1', timestamp: 100, cycleId: 'c1', results: { s1: { status: 'fail' }, s2: { status: 'pass' } } }),
+        run({ id: 'r2', timestamp: 200, cycleId: 'c2', results: { s1: { status: 'fail' }, s2: { status: 'fail' } } }),
+        run({ id: 'r3', timestamp: 300, cycleId: 'c2', results: { s1: { status: 'pass' }, s2: { status: 'pass' } } }),
+      ],
+    })
+    const insights = computeNodeFailureInsights([t])
+    expect(insights[0].nodeId).toBe('s1')
+    expect(insights[0].failCount).toBe(2)
+    expect(insights[0].runCount).toBe(3)
+    expect(insights.find((n) => n.nodeId === 's2')?.failCount).toBe(1)
+  })
+
+  it('excludes a template that is not enabled for regression', () => {
+    const t = template({
+      nodes: [scenarioNode('s1')], // no regressionInfo node at all
+      runHistory: [run({ id: 'r1', timestamp: 100, cycleId: 'c1', results: { s1: { status: 'fail' } } })],
+    })
+    expect(computeNodeFailureInsights([t])).toEqual([])
+  })
+
+  it('omits a node with zero failures', () => {
+    const t = template({
+      nodes: [regressionInfoNode(), scenarioNode('s1')],
+      runHistory: [run({ id: 'r1', timestamp: 100, cycleId: 'c1', results: { s1: { status: 'pass' } } })],
+    })
+    expect(computeNodeFailureInsights([t])).toEqual([])
+  })
+})
+
+function ticket(overrides: Partial<Ticket> & Pick<Ticket, 'id' | 'cycleId'>): Ticket {
+  return {
+    runId: null,
+    nodeId: null,
+    ticketId: 'T-1',
+    system: 'Azure DevOps',
+    organization: 'org',
+    severity: 'Medium',
+    status: 'Open',
+    boardState: null,
+    assignee: '',
+    scenario: null,
+    summary: '',
+    url: '',
+    lastActivityAt: 0,
+    createdAt: 0,
+    ...overrides,
+  }
+}
+
+describe('computeTicketResolutionStats', () => {
+  it('averages resolution days for closed tickets in the given cycle only', () => {
+    const day = 86400000
+    const t = template({
+      tickets: [
+        ticket({ id: 't1', cycleId: 'c1', status: 'Closed', createdAt: 0, lastActivityAt: 2 * day }),
+        ticket({ id: 't2', cycleId: 'c1', status: 'Closed', createdAt: 0, lastActivityAt: 4 * day }),
+        ticket({ id: 't3', cycleId: 'c2', status: 'Closed', createdAt: 0, lastActivityAt: 10 * day }), // different cycle
+        ticket({ id: 't4', cycleId: 'c1', status: 'Open', createdAt: 0, lastActivityAt: 0 }),
+      ],
+    })
+    const stats = computeTicketResolutionStats([t], 'c1')
+    expect(stats.closedCount).toBe(2)
+    expect(stats.avgResolutionDays).toBe(3)
+  })
+
+  it('returns null avgResolutionDays when there are no closed tickets to measure', () => {
+    const t = template({ tickets: [ticket({ id: 't1', cycleId: 'c1', status: 'Open' })] })
+    expect(computeTicketResolutionStats([t], 'c1').avgResolutionDays).toBe(null)
   })
 })

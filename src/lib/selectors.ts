@@ -6,13 +6,16 @@ import type {
   DisplayStatus,
   FlowNode,
   GroupDashboard,
+  NodeFailureInsight,
   NodeResult,
   RegressionGroup,
+  RegressionStage,
   Run,
   Team,
   Template,
   TemplateMeta,
   Ticket,
+  TicketResolutionStats,
   TicketWithTemplate,
 } from '../types'
 
@@ -365,6 +368,7 @@ function computeMembersRollup(id: string, name: string, members: Template[], cyc
       testedNodes: pass + fail,
       pct: scenarioNodes.length ? Math.round((pass / scenarioNodes.length) * 100) : 0,
       status: getStatus(t, cycleId),
+      executedThisCycle: wasExecutedInCycle(t, cycleId),
     }
   })
 
@@ -531,4 +535,72 @@ export function computeCycleTrend(templates: Template[], cycles: Cycle[]): Cycle
       overallPct: Math.round((executedNodes / totalNodes) * 100),
     }
   })
+}
+
+// ---- Dashboard "Insights" section ----
+// Not a new computation so much as new, more scannable views over data the
+// rest of the dashboard (computeTeamDashboard, buildNotifications) already
+// derives — see each function's own comment for exactly what's new.
+
+// A human label for a combination of GroupDashboard fields the UI already
+// has — no new state, just named instead of re-derived inline at every
+// call site (and unit-testable on its own).
+export function getRegressionStage(g: GroupDashboard): RegressionStage {
+  if (g.finishedAt !== null) return 'Finished'
+  if (g.isOverdue) return 'Blocked'
+  if (g.templatesRunCount === 0) return 'Not started'
+  return 'In progress'
+}
+
+// Which scenario nodes tend to actually break, aggregated across a
+// template's ENTIRE run history (every cycle, not just the active one) —
+// deliberately a different scope from the rest of this file, which is all
+// cycle-scoped: this answers "which step is historically the weak link,"
+// not "what's wrong right now." Ranked by fail count, highest first.
+export function computeNodeFailureInsights(templates: Template[], limit = 8): NodeFailureInsight[] {
+  const tracked = templates.filter(isRegressionTemplate)
+  const byNode = new Map<string, NodeFailureInsight>()
+  tracked.forEach((t) => {
+    const scenarioIds = new Set(getScenarioNodes(t).map((n) => n.id))
+    const labelById = new Map(t.nodes.map((n) => [n.id, n.data.label]))
+    ;(t.runHistory || []).forEach((run) => {
+      Object.entries(run.results || {}).forEach(([nodeId, result]) => {
+        if (!scenarioIds.has(nodeId)) return
+        const key = `${t.id}:${nodeId}`
+        const existing = byNode.get(key) ?? {
+          templateId: t.id,
+          templateName: t.symphonyTemplateName,
+          nodeId,
+          nodeLabel: labelById.get(nodeId) ?? nodeId,
+          failCount: 0,
+          runCount: 0,
+        }
+        existing.runCount += 1
+        if (result.status === 'fail') existing.failCount += 1
+        byNode.set(key, existing)
+      })
+    })
+  })
+  return [...byNode.values()]
+    .filter((n) => n.failCount > 0)
+    .sort((a, b) => b.failCount - a.failCount)
+    .slice(0, limit)
+}
+
+// How long a closed ticket actually took to close, and how many are
+// languishing — scoped to tickets raised against the active cycle (same
+// "current regression period" framing as the rest of the dashboard),
+// unlike computeNodeFailureInsights above which is deliberately all-time.
+export function computeTicketResolutionStats(templates: Template[], activeCycleId: string): TicketResolutionStats {
+  const ticketsThisCycle = templates.flatMap((t) => getTicketsForTemplate(t)).filter((tk) => tk.cycleId === activeCycleId)
+  const closed = ticketsThisCycle.filter((tk) => tk.status === 'Closed')
+  const resolutionDays = closed
+    .filter((tk) => tk.lastActivityAt && tk.lastActivityAt > tk.createdAt)
+    .map((tk) => (tk.lastActivityAt - tk.createdAt) / day)
+  const staleCount = ticketsThisCycle.filter(isTicketStale).length
+  return {
+    closedCount: closed.length,
+    avgResolutionDays: resolutionDays.length ? Math.round((resolutionDays.reduce((s, d) => s + d, 0) / resolutionDays.length) * 10) / 10 : null,
+    staleCount,
+  }
 }

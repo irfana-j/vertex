@@ -96,24 +96,47 @@ export default function OverviewPage() {
       </div>
 
       <div className="overview-kpis" style={{ gridTemplateColumns: 'repeat(4, minmax(160px, 1fr))' }}>
-        <div className="card kpi">
+        <div
+          className="card kpi"
+          title={`${dash.totalTemplates} template${dash.totalTemplates === 1 ? '' : 's'} enabled for regression this cycle. ${dash.untrackedCount} more exist in Symphony but ${dash.untrackedCount === 1 ? "isn't" : "aren't"} tracked here yet (missing a Template Info node, disabled, or no Regression label).`}
+        >
           <div className="label">Templates tracked</div>
           <div className="value">{dash.totalTemplates}</div>
           <div className="foot">{dash.untrackedCount} not yet tracked</div>
         </div>
-        <div className="card kpi">
+        <div
+          className="card kpi"
+          title={`${dash.executedNodesSum}/${dash.totalNodesSum} scenario nodes executed across every tracked template. ${dash.executedCount}/${dash.totalTemplates} templates have run at least once this cycle; ${dash.pendingCount} haven't run yet.`}
+        >
           <div className="label">Pass rate</div>
           <div className="value">{dash.overallPct}%</div>
           <div className="foot">
             {dash.executedCount}/{dash.totalTemplates} run this cycle
           </div>
         </div>
-        <div className="card kpi">
+        <div
+          className="card kpi"
+          title={
+            needsAttention.length
+              ? `Failing or flaky: ${needsAttention.map((r) => r.name).join(', ')}${dash.openTicketsCount ? ` — ${dash.openTicketsCount} open ticket${dash.openTicketsCount === 1 ? '' : 's'} against these` : ''}`
+              : 'Nothing failing or flaky this cycle.'
+          }
+        >
           <div className="label">Needs attention</div>
           <div className={`value${needsAttention.length ? ' crit' : ''}`}>{needsAttention.length}</div>
           <div className="foot">{dash.openTicketsCount} open tickets</div>
         </div>
-        <div className="card kpi">
+        <div
+          className="card kpi"
+          title={
+            overdueTeams
+              ? `${overdueTeams}/${teams.length} team${teams.length === 1 ? '' : 's'} past their regression window: ${teamDash
+                  .filter((t) => t.isOverdue)
+                  .map((t) => t.name)
+                  .join(', ')}`
+              : `${teams.length} team${teams.length === 1 ? '' : 's'} tracked, none overdue right now.`
+          }
+        >
           <div className="label">Active teams</div>
           <div className={`value${overdueTeams ? ' warn' : ''}`}>{teams.length}</div>
           <div className="foot">{overdueTeams} overdue</div>

@@ -7,6 +7,9 @@ import {
   computeCustomGroupDashboard,
   computeTeamDashboard,
   computeCycleTrend,
+  computeNodeFailureInsights,
+  computeTicketResolutionStats,
+  getRegressionStage,
   isTicketOpen,
   isTicketStale,
   daysSinceActivity,
@@ -160,6 +163,8 @@ export default function DashboardPage() {
   const dash = computeDashboard(templates, cycles, selectedCycleId || '', groups, teams)
   const groupDash = computeCustomGroupDashboard(templates, groups, rollupCycle)
   const teamDash = computeTeamDashboard(templates, teams, rollupCycle)
+  const nodeInsights = computeNodeFailureInsights(templates)
+  const ticketStats = computeTicketResolutionStats(templates, selectedCycleId || '')
   const [expandedGroupId, setExpandedGroupId] = useState<string | null>(null)
   const [expandedTeamId, setExpandedTeamId] = useState<string | null>(null)
   const cycleTrend = computeCycleTrend(templates, cycles)
@@ -356,7 +361,17 @@ export default function DashboardPage() {
           </div>
         </div>
         <div className="overview-kpis">
-          <div className="card kpi">
+          <div
+            className="card kpi"
+            title={
+              dash.staleTicketsCount > 0
+                ? `${dash.staleTicketsCount} stale (5+ days with no board activity): ${dash.allTickets
+                    .filter(isTicketStale)
+                    .map((t) => t.ticketId || t.templateName)
+                    .join(', ')}`
+                : `${dash.openTicketsCount} open of ${dash.allTickets.length} total tickets. None stale right now.`
+            }
+          >
             <div className="label">Open tickets</div>
             <div className="value warn">{dash.openTicketsCount}</div>
             <div className="foot">
@@ -364,7 +379,17 @@ export default function DashboardPage() {
               {dash.staleTicketsCount > 0 ? ` · ${dash.staleTicketsCount} stale, needing follow-up` : ''}
             </div>
           </div>
-          <div className="card kpi">
+          <div
+            className="card kpi"
+            title={
+              dash.flakyCount
+                ? `Mixed pass/fail in recent runs: ${dash.rows
+                    .filter((r) => r.flaky)
+                    .map((r) => r.name)
+                    .join(', ')}`
+                : 'No flaky templates right now.'
+            }
+          >
             <div className="label">Flaky templates</div>
             <div className="value warn">{dash.flakyCount}</div>
             <div className="foot">mixed pass/fail recently</div>
@@ -520,6 +545,112 @@ export default function DashboardPage() {
               </div>
             )}
           </div>
+        </div>
+      </div>
+
+      <div className="section">
+        <div className="section-head">
+          <div>
+            <span className="eyebrow">Stage by stage</span>
+            <h2>Insights</h2>
+            <p>Where every team stands at a glance, which steps break most often across this template's whole history, and how fast tickets actually get closed.</p>
+          </div>
+        </div>
+        <div className="overview-row">
+          <div className="card panel">
+            <h3>Regression stage, per team</h3>
+            {teamDash.length === 0 ? (
+              <div className="empty-state">No teams yet.</div>
+            ) : (
+              <div className="card table-wrap" style={{ marginTop: 10 }}>
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Team</th>
+                      <th>Stage</th>
+                      <th>Day</th>
+                      <th>Templates run</th>
+                      <th>Pass rate</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {teamDash.map((t) => {
+                      const stage = getRegressionStage(t)
+                      const dayNum = Math.floor(((t.finishedAt ?? rollupCycle.closedAt ?? Date.now()) - rollupCycle.startedAt) / DAY_MS) + 1
+                      const stageClass = stage === 'Finished' ? 'finished' : stage === 'Blocked' ? 'overdue' : stage === 'In progress' ? 'progress' : 'notstarted'
+                      return (
+                        <tr key={t.id}>
+                          <td style={{ fontWeight: 700 }}>{t.name}</td>
+                          <td>
+                            <span className={`rollup-badge ${stageClass}`}>{stage}</span>
+                          </td>
+                          <td>Day {dayNum}</td>
+                          <td>
+                            {t.templatesRunCount}/{t.templateCount}
+                          </td>
+                          <td>{t.pct}%</td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+          <div className="card panel">
+            <h3>Tickets: time to close</h3>
+            <p className="p-sub">This cycle only — raised against a template's own run, resolved on the board.</p>
+            <div className="overview-kpis" style={{ gridTemplateColumns: 'repeat(2, 1fr)', marginTop: 10 }}>
+              <div
+                className="card kpi"
+                title={
+                  ticketStats.closedCount
+                    ? `${ticketStats.closedCount} ticket${ticketStats.closedCount === 1 ? '' : 's'} closed this cycle, averaging ${ticketStats.avgResolutionDays ?? '—'} day${ticketStats.avgResolutionDays === 1 ? '' : 's'} from raised to resolved.`
+                    : 'No tickets closed this cycle yet.'
+                }
+              >
+                <div className="label">Avg. days to close</div>
+                <div className="value">{ticketStats.avgResolutionDays ?? '—'}</div>
+                <div className="foot">{ticketStats.closedCount} closed this cycle</div>
+              </div>
+              <div
+                className="card kpi"
+                title={
+                  ticketStats.staleCount
+                    ? `${ticketStats.staleCount} open ticket${ticketStats.staleCount === 1 ? '' : 's'} this cycle with no board activity in 5+ days — needs a follow-up.`
+                    : 'No stale tickets this cycle.'
+                }
+              >
+                <div className="label">Stale right now</div>
+                <div className={`value${ticketStats.staleCount ? ' warn' : ''}`}>{ticketStats.staleCount}</div>
+                <div className="foot">no board activity in 5+ days</div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div className="card panel" style={{ marginTop: 16 }}>
+          <h3>Most frequently failing nodes</h3>
+          <p className="p-sub">Across every run this template has ever had, not just this cycle — the step that's historically the weak link.</p>
+          {nodeInsights.length === 0 ? (
+            <div className="empty-state">No node failures recorded yet.</div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 10 }}>
+              {nodeInsights.map((n) => (
+                <Link
+                  key={`${n.templateId}:${n.nodeId}`}
+                  to={`/templates/${n.templateId}`}
+                  style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, fontSize: 12.5, padding: '6px 0', borderBottom: '1px solid var(--border)', textDecoration: 'none', color: 'inherit' }}
+                >
+                  <span>
+                    <b>{n.nodeLabel}</b> <span style={{ color: 'var(--text-faint)' }}>— {n.templateName}</span>
+                  </span>
+                  <span style={{ color: 'var(--critical)', fontWeight: 700, whiteSpace: 'nowrap' }}>
+                    {n.failCount}/{n.runCount} fails
+                  </span>
+                </Link>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 

@@ -10,6 +10,8 @@ import { jsPDF } from 'jspdf'
 // section below, verbatim and clearly boxed off, is what stands in for it.
 export interface FailureReportInput {
   teamName: string | null
+  groupName: string
+  requestor: string
   templateName: string
   symphonyTemplateId: string
   jobId: string | number | null
@@ -71,7 +73,9 @@ export function buildFailureReportPdf(input: FailureReportInput): Blob {
     y += Math.max(16, lines.length * 13)
   }
 
+  field('Group:', input.groupName || 'Unknown')
   field('Team:', input.teamName || 'Unassigned')
+  field('Requestor:', input.requestor || 'Unknown')
   field('Template:', `${input.templateName}${input.symphonyTemplateId ? ` (${input.symphonyTemplateId})` : ''}`)
   field('Job / Run ID:', input.jobId !== null && input.jobId !== undefined ? String(input.jobId) : 'N/A')
   field('Run timestamp:', fmtTimestamp(input.runTimestamp))

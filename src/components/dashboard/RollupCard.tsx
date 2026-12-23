@@ -59,6 +59,16 @@ export default function RollupCard({
   // How many templates still haven't run even once this cycle — the number
   // the overdue banner below calls out by name, same as "Needs 8 done" would.
   const notRunYet = g.templateCount - g.templatesRunCount
+  // dayNumber above is already "which day of the cycle is this" — overdue
+  // is just that minus the team's own allotted window, so no separate
+  // elapsed-time computation is needed here.
+  const daysOverdue = g.isOverdue && budgetDays ? Math.max(1, dayNumber - budgetDays) : 0
+  const notRunNames = g.templates.filter((t) => !t.executedThisCycle).map((t) => t.name)
+  const NAMES_SHOWN = 3
+  const notRunNamesLabel =
+    notRunNames.length > NAMES_SHOWN
+      ? `${notRunNames.slice(0, NAMES_SHOWN).join(', ')}, +${notRunNames.length - NAMES_SHOWN} more`
+      : notRunNames.join(', ')
 
   return (
     <div className={`card cloud-card${g.isOverdue ? ' cc-overdue' : ''}`}>
@@ -89,7 +99,13 @@ export default function RollupCard({
 
       {g.isOverdue && (
         <div className="cc-overdue-banner">
-          Regression window passed · needs {notRunYet} more template{notRunYet === 1 ? '' : 's'} run
+          {daysOverdue > 0 && (
+            <>
+              Regression window passed by <b>{daysOverdue}</b> day{daysOverdue === 1 ? '' : 's'} ·{' '}
+            </>
+          )}
+          needs {notRunYet} more template{notRunYet === 1 ? '' : 's'} run
+          {notRunNamesLabel && <>: {notRunNamesLabel}</>}
         </div>
       )}
 
