@@ -19,7 +19,7 @@ import {
   daysSinceActivity,
 } from '../lib/selectors'
 import { getGroupColor, TICKET_STATUSES } from '../data/constants'
-import { canSyncFromBoard } from '../lib/devopsConnector'
+import { canSyncFromBoard } from '../lib/equoraConnector'
 import { canWriteTeam, hasAnyWriteAccess, isGlobalAdmin } from '../lib/permissions'
 import Donut from '../components/dashboard/Donut'
 import RollupCard from '../components/dashboard/RollupCard'

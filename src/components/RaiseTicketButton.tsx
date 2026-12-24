@@ -3,14 +3,14 @@ import { Link } from 'react-router-dom'
 import { useStore } from '../store/useStore'
 import { useAuthStore } from '../store/useAuthStore'
 import { hasAnyWriteAccess } from '../lib/permissions'
-import { listAzureDevOpsIntegrations } from '../lib/devopsConnector'
-import type { AzureDevOpsIntegrationEntry, Ticket } from '../types'
+import { getEquoraIntegrationStatus } from '../lib/equoraConnector'
+import type { Ticket } from '../types'
 
 function ticketStatusClass(status: string): string {
   return status.replace(/[^a-z]/gi, '').toLowerCase()
 }
 
-type Phase = 'idle' | 'loading-orgs' | 'no-org' | 'picking-org' | 'raising' | 'syncing'
+type Phase = 'idle' | 'checking' | 'not-configured' | 'raising' | 'syncing'
 
 interface RaiseTicketButtonProps {
   templateId: string
@@ -25,9 +25,9 @@ interface RaiseTicketButtonProps {
 
 // Sits right next to a failed node's error log, wherever one's shown
 // (the template's latest node details, and a past run's own node
-// breakdown) — raises a real work item on whichever Azure DevOps board is
-// already connected, using the node's own log as the description, rather
-// than asking for a ticket id that doesn't exist yet.
+// breakdown) — raises a real ticket in Equora Work-Bot, using the node's
+// own log as the description, rather than asking for a ticket id that
+// doesn't exist yet.
 export default function RaiseTicketButton({ templateId, templateName, runId, nodeId, scenario, reason, log, existingTicket }: RaiseTicketButtonProps) {
   const role = useAuthStore((s) => s.role)
   const teamIds = useAuthStore((s) => s.teamIds)
@@ -36,8 +36,6 @@ export default function RaiseTicketButton({ templateId, templateName, runId, nod
   const syncTicketFromBoard = useStore((s) => s.syncTicketFromBoard)
 
   const [phase, setPhase] = useState<Phase>('idle')
-  const [orgs, setOrgs] = useState<AzureDevOpsIntegrationEntry[]>([])
-  const [selectedOrg, setSelectedOrg] = useState('')
   const [error, setError] = useState<string | null>(null)
 
   if (existingTicket) {
@@ -79,84 +77,43 @@ export default function RaiseTicketButton({ templateId, templateName, runId, nod
 
   if (!canWrite) return null
 
-  const raiseAgainst = async (organization: string) => {
-    setPhase('raising')
+  const handleClick = async () => {
+    setPhase('checking')
     setError(null)
     try {
-      await raiseTicketForNode(
-        templateId,
-        {
-          runId,
-          nodeId,
-          scenario,
-          title: `${scenario} failed — ${templateName}`,
-          description: log || reason || 'No log captured for this failure.',
-        },
-        organization
-      )
+      const { configured } = await getEquoraIntegrationStatus()
+      if (!configured) {
+        setPhase('not-configured')
+        return
+      }
+      setPhase('raising')
+      await raiseTicketForNode(templateId, {
+        runId,
+        nodeId,
+        scenario,
+        title: `${scenario} failed — ${templateName}`,
+        description: log || reason || 'No log captured for this failure.',
+      })
       setPhase('idle')
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
       setPhase('idle')
+      setError(err instanceof Error ? err.message : String(err))
       setTimeout(() => setError(null), 7000)
     }
   }
 
-  const handleClick = async () => {
-    setPhase('loading-orgs')
-    setError(null)
-    try {
-      const list = (await listAzureDevOpsIntegrations()).filter((o) => o.configured)
-      if (list.length === 0) {
-        setPhase('no-org')
-        return
-      }
-      if (list.length === 1) {
-        await raiseAgainst(list[0].organization)
-        return
-      }
-      setOrgs(list)
-      setPhase('picking-org')
-    } catch (err) {
-      setPhase('idle')
-      setError(err instanceof Error ? err.message : String(err))
-      setTimeout(() => setError(null), 5000)
-    }
-  }
-
-  if (phase === 'no-org') {
+  if (phase === 'not-configured') {
     return (
       <p style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 6 }}>
-        No Azure DevOps organization linked — <Link to="/settings">add one in Settings</Link> to raise tickets.
+        Equora isn't configured yet — <Link to="/settings">add it in Settings</Link> to raise tickets.
       </p>
-    )
-  }
-
-  if (phase === 'picking-org') {
-    return (
-      <div style={{ display: 'flex', gap: 6, marginTop: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-        <select className="ctrl" style={{ fontSize: 12 }} value={selectedOrg} onChange={(e) => setSelectedOrg(e.target.value)}>
-          <option value="">Choose org…</option>
-          {orgs.map((o) => (
-            <option key={o.organization} value={o.organization}>
-              {o.organization} ({o.project})
-            </option>
-          ))}
-        </select>
-        <button className="btn small primary" disabled={!selectedOrg} onClick={() => raiseAgainst(selectedOrg)}>
-          Raise
-        </button>
-        <button className="btn small" onClick={() => setPhase('idle')}>
-          Cancel
-        </button>
-      </div>
     )
   }
 
   return (
     <div style={{ marginTop: 6 }}>
-      <button className="btn small" disabled={phase === 'loading-orgs' || phase === 'raising'} onClick={handleClick}>
-        {phase === 'raising' ? 'Raising ticket…' : phase === 'loading-orgs' ? 'Loading…' : '+ Raise ticket'}
+      <button className="btn small" disabled={phase === 'checking' || phase === 'raising'} onClick={handleClick}>
+        {phase === 'raising' ? 'Raising ticket…' : phase === 'checking' ? 'Checking…' : '+ Raise ticket'}
       </button>
       {error && <p style={{ fontSize: 11, color: 'var(--critical)', marginTop: 4 }}>{error}</p>}
     </div>

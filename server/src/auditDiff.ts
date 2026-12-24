@@ -13,10 +13,10 @@
 // timer in this app — status only changes by hand (the status dropdown)
 // or when someone clicks "Sync [all] from board" — so diffing status and
 // assignee is safe and catches both without needing its own dedicated
-// route. Ticket creation/follow-up are logged separately, at the Azure
-// DevOps routes themselves (see azureDevOps.ts via index.ts) — they're
-// real actions with their own API call, not something this diff would
-// catch reliably anyway (a raised ticket's fields arrive already-formed).
+// route. Ticket creation/follow-up are logged separately, at the Equora
+// routes themselves (see equora.ts via index.ts) — they're real actions
+// with their own API call, not something this diff would catch reliably
+// anyway (a raised ticket's fields arrive already-formed).
 
 interface MinimalTicket {
   id: string

@@ -63,7 +63,7 @@ export interface Run {
 
 export type TicketStatus = 'Open' | 'Fixed - Verify Pending' | 'Backlog' | 'Closed'
 export type TicketSeverity = 'Low' | 'Medium' | 'High'
-export type TicketSystem = 'Jira' | 'Azure DevOps'
+export type TicketSystem = 'Jira' | 'Equora'
 
 export interface Ticket {
   id: string
@@ -77,9 +77,11 @@ export interface Ticket {
   cycleId: string
   ticketId: string
   system: TicketSystem
-  // Which Azure DevOps org this ticket is linked to — null for a Jira
-  // ticket, or an Azure DevOps one logged before multi-org support existed.
-  organization: string | null
+  // This app's own stable id for an Equora ticket — Equora's intake API
+  // dedupes and looks tickets back up by this, not by `ticketId` (Equora's
+  // own numeric task id, only known once the ticket exists). Empty for a
+  // Jira ticket, which has no equivalent concept.
+  externalId: string
   severity: TicketSeverity
   status: TicketStatus
   // The board's own literal state text (e.g. "To Do", "Doing", "Done" —
@@ -105,27 +107,9 @@ export interface Ticket {
   assignedAt?: number
 }
 
-// What TicketForm.onSubmit hands to the store's logTicket action — just
-// the ticket id and which org it's linked to; everything else the form
-// used to collect (severity, assignee, summary, scenario) is defaulted,
-// since the board itself is the real source of truth for those and "Sync
-// from board" already pulls status/assignee in from there.
-export interface NewTicketInput {
-  ticketId: string
-  system: TicketSystem
-  organization: string | null
-  severity: TicketSeverity
-  status: TicketStatus
-  assignee: string
-  summary: string
-  scenario: string | null
-  runId: string | number | null
-}
-
 // What the "Raise ticket" button next to a failed node hands the store's
-// raiseTicketForNode action — this creates a brand-new work item on the
-// board itself (unlike NewTicketInput, which just links an id that already
-// exists there), so there's no ticketId yet; the board assigns one.
+// raiseTicketForNode action — this creates a brand-new ticket on the board
+// itself, so there's no ticketId yet; the board assigns one.
 export interface RaiseTicketInput {
   runId: string | number | null
   nodeId: string | null
@@ -275,15 +259,20 @@ export interface TicketBoardStatus {
   status: TicketStatus
   boardState: string
   assignee: string
-  summary: string
-  lastActivityAt: number
+  // Equora's intake API doesn't echo a title/summary or a last-activity
+  // timestamp back on status checks (Jira's does) — both are left
+  // undefined rather than guessed, so the caller keeps what it already has.
+  summary?: string
+  lastActivityAt?: number
+  // Falls back to Equora's own base app URL when Equora hasn't pushed the
+  // ticket onward to a board yet (no per-task link exists in Equora's own
+  // frontend) — never null, so callers don't need to guard against one.
   url: string
 }
 
-export interface AzureDevOpsIntegrationEntry {
-  organization: string
-  project: string
+export interface EquoraIntegrationStatus {
   configured: boolean
+  baseUrl: string | null
 }
 
 export interface FollowUpResult {
@@ -291,6 +280,10 @@ export interface FollowUpResult {
   postedAt: number
   text: string
   url: string
+  // Equora can report a non-fatal problem alongside an otherwise-successful
+  // event (e.g. "Reopened here, but the ticket board was not updated") —
+  // surfaced to the user rather than silently dropped.
+  warning?: string | null
 }
 
 // ---- computed/derived shapes returned by selectors.ts ----

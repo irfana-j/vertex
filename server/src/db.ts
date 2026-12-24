@@ -238,37 +238,36 @@ export async function setState(env: VertexEnv, data: AppState): Promise<void> {
   )
 }
 
-// Kept in its own table, never the app_state one above — the PAT in here
-// must never go out over GET /api/state, which both roles can read in
-// full. Nothing here is encrypted at rest (consistent with how
+// Kept in its own table, never the app_state one above — the signing
+// secret in here must never go out over GET /api/state, which both roles
+// can read in full. Nothing here is encrypted at rest (consistent with how
 // ADMIN_PASSWORD/USER_PASSWORD and the Symphony credentials are handled
 // elsewhere in this app — plain env vars / a local .env file) — it's only
 // as safe as whoever has database access.
-// A list, not a single config — one Vertex deployment can link several
-// Azure DevOps organizations, and a ticket picks which one it belongs to.
-// Keyed by organization name (unique in practice — that's the tenant id).
-export interface AzureDevOpsIntegration {
-  organization: string
-  project: string
-  personalAccessToken: string
+// A single config, not a list — unlike the old per-organization Azure
+// DevOps setup, Equora's machine-intake API is one signed name+secret per
+// calling system, with routing (department/team/ticket type) fixed on
+// Equora's own side when that integration is created there.
+export interface EquoraIntegration {
+  baseUrl: string
+  name: string
+  secret: string
 }
 
-export async function getAzureDevOpsIntegrations(): Promise<AzureDevOpsIntegration[]> {
+export async function getEquoraIntegration(): Promise<EquoraIntegration | null> {
   await ready
-  const { rows } = await query<{ data: { azureDevOps?: unknown } }>('SELECT data FROM integration_settings WHERE id = 1')
-  if (!rows[0]) return []
-  // Older builds stored a single object here instead of a list — treat
-  // that shape as empty rather than crashing on a shape mismatch.
-  const azureDevOps = rows[0].data.azureDevOps
-  return Array.isArray(azureDevOps) ? (azureDevOps as AzureDevOpsIntegration[]) : []
+  const { rows } = await query<{ data: { equora?: unknown } }>('SELECT data FROM integration_settings WHERE id = 1')
+  if (!rows[0]) return null
+  const equora = rows[0].data.equora
+  return equora && typeof equora === 'object' ? (equora as EquoraIntegration) : null
 }
 
-export async function setAzureDevOpsIntegrations(configs: AzureDevOpsIntegration[]): Promise<void> {
+export async function setEquoraIntegration(config: EquoraIntegration | null): Promise<void> {
   await ready
   await query(
     `INSERT INTO integration_settings (id, data, updated_at) VALUES (1, $1, $2)
      ON CONFLICT (id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`,
-    [JSON.stringify({ azureDevOps: configs }), Date.now()]
+    [JSON.stringify({ equora: config }), Date.now()]
   )
 }
 

@@ -7,7 +7,7 @@ interface ImportMetaEnv {
   readonly VITE_SYMPHONY_CUSTOMER_CODE?: string
   readonly VITE_SYMPHONY_USERNAME?: string
   readonly VITE_SYMPHONY_PASSWORD?: string
-  // Azure DevOps has no VITE_* vars — its org/project/PAT are configured
+  // Equora has no VITE_* vars — its base URL/name/secret are configured
   // through the app's own Settings page and stored server-side.
   readonly VITE_JIRA_BASE_URL?: string
   readonly VITE_JIRA_EMAIL?: string

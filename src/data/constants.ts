@@ -1,6 +1,4 @@
-import type { TicketSeverity, TicketStatus, TicketSystem } from '../types'
-
-export const TICKET_SYSTEMS: TicketSystem[] = ['Jira', 'Azure DevOps']
+import type { TicketSeverity, TicketStatus } from '../types'
 
 export const TICKET_SEVERITIES: TicketSeverity[] = ['Low', 'Medium', 'High']
 

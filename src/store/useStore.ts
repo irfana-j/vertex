@@ -7,14 +7,13 @@ import { getSymphonyTemplate, listJobsForTemplate, getJobDetail } from '../lib/s
 import { envHeader } from '../lib/env'
 import { resolveCycleForTimestamp, getTemplateRegressionGroups } from '../lib/selectors'
 import { useAuthStore } from './useAuthStore'
-import { createAzureDevOpsWorkItem, getTicketStatus, postFollowUpComment, ticketUrl, uploadAzureDevOpsAttachment } from '../lib/devopsConnector'
+import { createEquoraTicket, getTicketStatus, postFollowUpComment } from '../lib/equoraConnector'
 import { createSeedData } from './seed'
 import type {
   Cycle,
   ExportPayload,
   FlowEdge,
   FlowNode,
-  NewTicketInput,
   RaiseTicketInput,
   RegressionGroup,
   Run,
@@ -216,12 +215,11 @@ export interface StoreState {
   syncJobResults: (id: string, options?: { limit?: number }) => Promise<SyncResult>
   syncAllTemplates: () => Promise<SyncResult>
 
-  logTicket: (templateId: string, ticketData: NewTicketInput) => Promise<void>
-  raiseTicketForNode: (templateId: string, input: RaiseTicketInput, organization: string) => Promise<void>
+  raiseTicketForNode: (templateId: string, input: RaiseTicketInput) => Promise<void>
   updateTicket: (templateId: string, ticketId: string, patch: Partial<{ status: TicketStatus }>) => void
   syncTicketFromBoard: (templateId: string, ticketId: string) => Promise<void>
   syncAllTicketsFromBoard: () => Promise<void>
-  followUpOnTicket: (templateId: string, ticketId: string) => Promise<{ ok: boolean; postedAt: number; text: string; url: string } | undefined>
+  followUpOnTicket: (templateId: string, ticketId: string) => Promise<{ ok: boolean; postedAt: number; text: string; url: string; warning?: string | null } | undefined>
 
   startNewCycle: (label?: string) => void
 }
@@ -599,54 +597,12 @@ export const useStore = create<StoreState>()(
         return { added, updated }
       },
 
-      // A ticket is logged AFTER you know the result — either against a
-      // specific failed job (runId set) or as a general/backlog item
-      // (runId: null). Its cycle is inherited from that job's run, or
-      // defaults to whichever cycle is currently active. The board link
-      // is derived from system + ticket id so it's clickable immediately.
-      logTicket: async (templateId, ticketData) => {
-        const newId = uid('ticket')
-        set((s) => ({
-          templates: s.templates.map((t) => {
-            if (t.id !== templateId) return t
-            const run = ticketData.runId ? t.runHistory.find((r) => r.id === ticketData.runId) : null
-            const cycleId = run ? run.cycleId : s.activeCycleId || ''
-            const now = Date.now()
-            const entry = {
-              id: newId,
-              ...ticketData,
-              nodeId: null,
-              cycleId,
-              boardState: null,
-              url: ticketUrl(ticketData.system, ticketData.ticketId, ticketData.organization),
-              lastActivityAt: now,
-              createdAt: now,
-            }
-            return { ...t, tickets: [...(t.tickets || []), entry] }
-          }),
-        }))
-        // Linked to a real org — pull its assignee/status/summary in right
-        // away instead of waiting for the next manual or 15-minute sync.
-        if (ticketData.system === 'Azure DevOps' && ticketData.organization) {
-          try {
-            await get().syncTicketFromBoard(templateId, newId)
-          } catch {
-            // Leave it as freshly logged — the ticket's own Sync button
-            // can retry, same as any other failed board sync.
-          }
-        }
-      },
-
-      // Raises a brand-new work item on the board — the "Raise ticket"
-      // button next to a failed node's log. Unlike logTicket (which links
-      // an id that already exists), this creates the ticket on the board
-      // first and only adds it locally once that's confirmed, so a failed
-      // create never leaves a fake, unlinked ticket behind.
-      raiseTicketForNode: async (templateId, input, organization) => {
+      // Raises a brand-new ticket on the board — the "Raise ticket" button
+      // next to a failed node's log. Creates the ticket on the board first
+      // and only adds it locally once that's confirmed, so a failed create
+      // never leaves a fake, unlinked ticket behind.
+      raiseTicketForNode: async (templateId, input) => {
         const template = get().templates.find((t) => t.id === templateId)
-        const raisedFromRun = input.runId !== null ? (template?.runHistory.find((r) => r.id === input.runId) ?? null) : null
-        const node = template?.nodes.find((n) => n.id === input.nodeId) ?? null
-        const nodeResult = raisedFromRun && input.nodeId ? raisedFromRun.results[input.nodeId] : undefined
         const team = template?.teamId ? (get().teams.find((tm) => tm.id === template.teamId) ?? null) : null
         const groupName = template ? getTemplateRegressionGroups(get().groups, template.id) : 'Ungrouped'
         // Whoever has the "Raise ticket" button clicked — for an SSO login
@@ -658,44 +614,14 @@ export const useStore = create<StoreState>()(
         // Every ticket raised from a node failure carries which team owns
         // the template it came from, right in the title — "[Cloud] ..." —
         // so triage doesn't need this app open just to route the ticket to
-        // the right team. Team/Group/Requestor themselves are sent as their
-        // own fields (see meta below), not folded into the description
-        // text, so the board can render them distinctly from the raw log.
+        // the right team. Team/Group/Requestor fold into the description
+        // (Equora's intake body has no structured meta field, unlike Azure
+        // DevOps's HTML-rendered one).
         const title = team ? `[${team.name}] ${input.title}` : input.title
         const meta = { team: team?.name ?? 'Unassigned', group: groupName, requestor }
+        const externalId = uid('vertex')
 
-        // Best-effort: a failed PDF build or upload shouldn't block raising
-        // the ticket itself — the node's log is already in the description
-        // either way, the PDF is a bonus attachment.
-        let attachment: { url: string; name: string } | undefined
-        try {
-          // Dynamically imported: jsPDF pulls in html2canvas transitively,
-          // ~230kB that every page was otherwise loading eagerly just to
-          // have this ready for the rare "raise ticket" click.
-          const { buildFailureReportPdf } = await import('../lib/ticketReport')
-          const pdf = buildFailureReportPdf({
-            teamName: team?.name ?? null,
-            groupName,
-            requestor,
-            templateName: template?.symphonyTemplateName ?? '',
-            symphonyTemplateId: template?.symphonyTemplateId ?? '',
-            jobId: input.runId,
-            runTimestamp: raisedFromRun?.timestamp ?? null,
-            nodeLabel: node?.data.label ?? input.scenario ?? '',
-            nodeService: node?.data.service ?? null,
-            nodeOperation: node?.data.operation ?? null,
-            scenario: input.scenario || node?.data.label || '',
-            reason: nodeResult?.reason ?? null,
-            log: nodeResult?.log ?? input.description,
-          })
-          const fileName = `regression-failure-${templateId}-${input.nodeId || 'node'}.pdf`
-          const uploaded = await uploadAzureDevOpsAttachment(organization, fileName, pdf)
-          attachment = { url: uploaded.url, name: fileName }
-        } catch {
-          // Raise the ticket without the attachment — see comment above.
-        }
-
-        const created = await createAzureDevOpsWorkItem(organization, title, input.description, meta, attachment)
+        const created = await createEquoraTicket(title, input.description, meta, externalId)
         const newId = uid('ticket')
         set((s) => ({
           templates: s.templates.map((t) => {
@@ -709,8 +635,8 @@ export const useStore = create<StoreState>()(
               nodeId: input.nodeId,
               cycleId,
               ticketId: created.ticketId,
-              system: 'Azure DevOps',
-              organization,
+              system: 'Equora',
+              externalId,
               severity: 'Medium',
               status: created.status,
               boardState: created.boardState,
@@ -751,7 +677,7 @@ export const useStore = create<StoreState>()(
         const board = await getTicketStatus({
           system: ticket.system,
           ticketId: ticket.ticketId,
-          organization: ticket.organization,
+          externalId: ticket.externalId,
           currentStatus: ticket.status,
         })
         set((s) => ({
@@ -773,7 +699,7 @@ export const useStore = create<StoreState>()(
                       // dedicated endpoint for board-side assignment.
                       assignedAt: !tk.assignedAt && assignee ? Date.now() : tk.assignedAt,
                       summary: board.summary || tk.summary,
-                      lastActivityAt: board.lastActivityAt,
+                      lastActivityAt: board.lastActivityAt ?? tk.lastActivityAt,
                       url: board.url,
                     }
                   }),
@@ -805,7 +731,7 @@ export const useStore = create<StoreState>()(
         const template = get().templates.find((t) => t.id === templateId)
         const ticket = template?.tickets.find((tk) => tk.id === ticketId)
         if (!ticket) return undefined
-        const result = await postFollowUpComment({ system: ticket.system, ticketId: ticket.ticketId, organization: ticket.organization })
+        const result = await postFollowUpComment({ system: ticket.system, ticketId: ticket.ticketId, externalId: ticket.externalId })
         set((s) => ({
           templates: s.templates.map((t) =>
             t.id === templateId

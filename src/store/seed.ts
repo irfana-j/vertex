@@ -1,6 +1,6 @@
 import { SYMPHONY_TEMPLATES, SYMPHONY_JOBS } from '../lib/symphonyConnector'
 import { autoLayout } from '../lib/layout'
-import { ticketUrl } from '../lib/devopsConnector'
+import { ticketUrl } from '../lib/equoraConnector'
 import type { Cycle, FlowEdge, NodeResult, Run, Template, Ticket } from '../types'
 
 // Seed data uses fixed ids, never random ones. This runs fresh on every
@@ -159,15 +159,15 @@ export function createSeedData(): SeedData {
     nodeId: null,
     cycleId: cid,
     ticketId: 'TCKT-5001',
-    system: 'Azure DevOps',
-    organization: null,
+    system: 'Equora',
+    externalId: 'seed-tckt-5001',
     severity: 'Medium',
     status: 'Open',
     boardState: null,
     assignee: 'Cloud DevOps',
     scenario: 'Create Backup Vault',
     summary: 'Retention policy conflict on existing prod-backup vault',
-    url: ticketUrl('Azure DevOps', 'TCKT-5001', null),
+    url: ticketUrl('Equora', 'TCKT-5001'),
     lastActivityAt: now - 11 * day,
     createdAt: now - 3 * day,
   }
@@ -191,14 +191,14 @@ export function createSeedData(): SeedData {
     cycleId: cid,
     ticketId: 'TCKT-4821',
     system: 'Jira',
-    organization: null,
+    externalId: '',
     severity: 'High',
     status: 'Open',
     boardState: null,
     assignee: 'R. Menon',
     scenario: 'Create Disk',
     summary: 'Quota exceeded provisioning managed disk in westus2',
-    url: ticketUrl('Jira', 'TCKT-4821', null),
+    url: ticketUrl('Jira', 'TCKT-4821'),
     lastActivityAt: now - 10 * day,
     createdAt: now - 10 * day + 3600000,
   }
@@ -232,15 +232,15 @@ export function createSeedData(): SeedData {
     nodeId: null,
     cycleId: cid,
     ticketId: 'TCKT-4756',
-    system: 'Azure DevOps',
-    organization: null,
+    system: 'Equora',
+    externalId: 'seed-tckt-4756',
     severity: 'Low',
     status: 'Backlog',
     boardState: null,
     assignee: 'A. Krishnan',
     scenario: 'Create IAM Role',
     summary: 'Template not yet automated',
-    url: ticketUrl('Azure DevOps', 'TCKT-4756', null),
+    url: ticketUrl('Equora', 'TCKT-4756'),
     lastActivityAt: now - 18 * day,
     createdAt: now - 18 * day,
   }

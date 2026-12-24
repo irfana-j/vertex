@@ -24,7 +24,7 @@ import { scopeStateForUser, mergeAuthorizedWrite, scopeAuditForUser } from './rb
 import { diffStateForAudit } from './auditDiff.js'
 import { isSsoConfigured, buildAuthorizationRedirect, buildCurrentUrl, completeLogin, type SsoFlowState } from './sso.js'
 import { proxySymphonyAuth, proxySymphonyDnd } from './symphonyProxy.js'
-import { deleteIntegration, forwardCreateWorkItem, forwardGetWorkItem, forwardPostComment, forwardUploadAttachment, listIntegrations, upsertIntegration, testConnection } from './azureDevOps.js'
+import { clearIntegration, forwardCreateTicket, forwardGetStatus, forwardPostEvent, getIntegrationStatus, saveIntegration, testIntegration } from './equora.js'
 
 const VALID_ROLES: Role[] = ['admin', 'reader', 'team_admin', 'team_editor', 'team_reader']
 
@@ -195,52 +195,43 @@ function recordStateAudit(current: AppState, next: AppState, user: AuthedUser, e
 app.use('/api/symphony-auth', requireAuth, proxySymphonyAuth)
 app.use('/api/symphony-dnd', requireAuth, proxySymphonyDnd)
 
-// Azure DevOps integrations — a list now, so one deployment can link
-// several orgs and a ticket picks which one it belongs to. Org/project
-// aren't secret (both roles can read them, e.g. to populate the ticket
-// form's org picker), but the PAT itself never leaves this process; only
-// admin can add, remove or test one.
-app.get('/api/integrations/azuredevops', requireAuth, async (_req, res) => {
-  res.json({ integrations: await listIntegrations() })
+// Equora Work-Bot integration — a single global one (not a list like the
+// old per-organization Azure DevOps setup): Equora's own machine-intake API
+// fixes routing (department/team/ticket type) when the integration is
+// created there, so there's nothing here for a ticket to pick between.
+// `configured`/`baseUrl` aren't secret (both roles can read them), but the
+// signing secret itself never leaves this process; only admin can set,
+// clear or test it.
+app.get('/api/integrations/equora', requireAuth, async (_req, res) => {
+  res.json(await getIntegrationStatus())
 })
-app.post('/api/integrations/azuredevops', requireAdmin, async (req, res) => {
-  const { organization, project, personalAccessToken } = req.body ?? {}
-  if (!organization || !project) return res.status(400).json({ error: 'Organization and project are required.' })
-  await upsertIntegration({ organization, project, personalAccessToken })
+app.post('/api/integrations/equora', requireAdmin, async (req, res) => {
+  const { baseUrl, name, secret } = req.body ?? {}
+  if (!baseUrl || !name) return res.status(400).json({ error: 'Base URL and integration name are required.' })
+  await saveIntegration({ baseUrl, name, secret })
   res.json({ ok: true })
 })
-app.delete('/api/integrations/azuredevops/:organization', requireAdmin, async (req, res) => {
-  await deleteIntegration(req.params.organization)
+app.delete('/api/integrations/equora', requireAdmin, async (_req, res) => {
+  await clearIntegration()
   res.json({ ok: true })
 })
-app.post('/api/integrations/azuredevops/test', requireAdmin, async (req, res) => {
-  const { organization, project, personalAccessToken } = req.body ?? {}
-  if (!organization || !project) return res.status(400).json({ error: 'Organization and project are required.' })
-  const result = await testConnection({ organization, project, personalAccessToken })
+app.post('/api/integrations/equora/test', requireAdmin, async (req, res) => {
+  const { baseUrl, name, secret } = req.body ?? {}
+  if (!baseUrl || !name) return res.status(400).json({ error: 'Base URL and integration name are required.' })
+  const result = await testIntegration({ baseUrl, name, secret })
   res.json(result)
 })
 
-// Per-ticket proxy, scoped by organization — anyone logged in can pull a
-// work item's live status (same as the read-only Symphony proxies above);
-// raising a ticket, posting a follow-up, and uploading its report are write
-// actions, open to admin and both team-write roles (team_admin, team_editor)
-// but not a reader or team_reader. Which specific template a ticket ends up
-// against is enforced where it actually matters — the /api/state merge a
-// team-scoped account's local change then goes through — not here, since
-// these calls don't carry a templateId at all.
-app.get('/api/azuredevops/:organization/workitems/:id', requireAuth, forwardGetWorkItem)
-app.post('/api/azuredevops/:organization/workitems/:id/comment', requireWriteAccess, forwardPostComment)
-app.post('/api/azuredevops/:organization/workitems', requireWriteAccess, forwardCreateWorkItem)
-// Uploads the generated failure-report PDF before the work item exists —
-// raw binary body, not JSON, so this route gets its own body parser instead
-// of the app-wide express.json() above (which skips non-JSON content types
-// and leaves the stream untouched for this to read).
-app.post(
-  '/api/azuredevops/:organization/attachments',
-  requireWriteAccess,
-  express.raw({ type: '*/*', limit: '15mb' }),
-  forwardUploadAttachment
-)
+// Per-ticket proxy — anyone logged in can pull a ticket's live status (same
+// as the read-only Symphony proxies above); raising a ticket and posting a
+// follow-up are write actions, open to admin and both team-write roles
+// (team_admin, team_editor) but not a reader or team_reader. Which specific
+// template a ticket ends up against is enforced where it actually matters —
+// the /api/state merge a team-scoped account's local change then goes
+// through — not here, since these calls don't carry a templateId at all.
+app.post('/api/equora/tickets', requireWriteAccess, forwardCreateTicket)
+app.post('/api/equora/tickets/status', requireAuth, forwardGetStatus)
+app.post('/api/equora/tickets/event', requireWriteAccess, forwardPostEvent)
 
 // User management — admin-only, for assigning the RBAC roles above to real
 // accounts. Password hashes never leave db.ts's row shape; listUsers()

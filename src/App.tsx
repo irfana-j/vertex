@@ -8,8 +8,7 @@ import { useEnvStore } from './lib/env'
 import { markTabAuthenticated } from './lib/authTabFlag'
 
 const AUTO_SYNC_INTERVAL_MS = 10 * 60 * 1000
-// Matches the 15-minute poll the reference Azure DevOps sync logic uses —
-// a ticket's board status (and the auto-close-on-terminal-state it drives)
+// A ticket's board status (and the auto-close-on-terminal-state it drives)
 // refreshes on its own instead of only on a manual "Sync" click.
 const TICKET_SYNC_INTERVAL_MS = 15 * 60 * 1000
 // A read-only viewer never writes back to the backend, so it has no other
@@ -20,7 +19,7 @@ const VIEWER_REFRESH_INTERVAL_MS = 60 * 1000
 // Each page is its own chunk, fetched on first visit rather than bundled
 // into the one eagerly-loaded main chunk — the login/overview path no
 // longer pays for e.g. the Dashboard's SVG trend chart or the Settings
-// page's Azure DevOps integration form before either is ever opened.
+// page's Equora integration form before either is ever opened.
 const OverviewPage = lazy(() => import('./pages/OverviewPage'))
 const TemplatesListPage = lazy(() => import('./pages/TemplatesListPage'))
 const TemplateBuilderPage = lazy(() => import('./pages/TemplateBuilderPage'))
